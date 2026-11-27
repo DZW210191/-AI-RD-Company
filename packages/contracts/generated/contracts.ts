@@ -424,6 +424,13 @@ export const ENDPOINTS: EndpointMeta[] = [
     "permission": "member"
   },
   {
+    "method": "POST",
+    "path": "/v1/projects/{id}/status",
+    "group": "项目与指令",
+    "summary": "项目状态迁移",
+    "permission": "ceo"
+  },
+  {
     "method": "GET",
     "path": "/v1/projects/{id}/milestones",
     "group": "项目与指令",
@@ -572,6 +579,20 @@ export const ENDPOINTS: EndpointMeta[] = [
   },
   {
     "method": "POST",
+    "path": "/v1/jobs/{id}/cancel",
+    "group": "运行 证据与产物",
+    "summary": "人工取消或抢占作业，作废当前租约",
+    "permission": "ceo"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/jobs/reclaim",
+    "group": "运行 证据与产物",
+    "summary": "回收超时租约，作业回队",
+    "permission": "service"
+  },
+  {
+    "method": "POST",
     "path": "/v1/runs",
     "group": "运行 证据与产物",
     "summary": "提交运行结果",
@@ -659,6 +680,13 @@ export const ENDPOINTS: EndpointMeta[] = [
     "path": "/v1/artifacts/{id}/download",
     "group": "运行 证据与产物",
     "summary": "发放短有效期下载凭据",
+    "permission": "member"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/downloads",
+    "group": "运行 证据与产物",
+    "summary": "凭据兑换下载内容",
     "permission": "member"
   },
   {

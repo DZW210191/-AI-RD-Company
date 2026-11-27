@@ -378,6 +378,12 @@ class Task(Base):
     """allowed_tools | text[] | 允许使用的工具集合"""
     allowed_data_levels = Column(JSON, nullable=False, default='空数组')
     """allowed_data_levels | text[] | 允许的数据等级集合"""
+    review_only = Column(Boolean, nullable=False, default=False)
+    """review_only | boolean | 是否为独立复核任务，独立性约束的判定依据"""
+    producer_agent_id = Column(Text, ForeignKey("agent.agent_id"), nullable=True)
+    """producer_agent_id | text | 复核任务的产出者，独立性检查的比对对象"""
+    prefer_role = Column(Text, nullable=True)
+    """prefer_role | text | 偏好岗位，可为空；非空时参与软打分 w_pref"""
     block_reason = Column(Text, nullable=True)
     """block_reason | text | 阻塞原因码与说明"""
     revision = Column(Integer, nullable=False, default=1)
@@ -391,6 +397,7 @@ class Task(Base):
         UniqueConstraint("project_id", "key", name="uq_task_project_key"),
         Index("idx_task_status", "project_id", "status", "priority"),
         Index("idx_task_owner", "owner_agent_id", "status"),
+        Index("idx_task_review", "review_only", "project_id"),
     )
 
 class TaskDependency(Base):
@@ -1106,8 +1113,8 @@ class Meeting(Base):
     """meeting_id | text | 会议标识"""
     project_id = Column(Text, ForeignKey("project.project_id"), nullable=False)
     """project_id | text | 所属项目"""
-    agenda = Column(Text, nullable=False)
-    """agenda | text | 议程"""
+    agenda = Column(JSON, nullable=False)
+    """agenda | text[] | 议程条目清单"""
     participants = Column(JSON, nullable=False)
     """participants | text[] | 参与主体集合"""
     related_tasks = Column(JSON, nullable=False, default='空数组')
@@ -1244,10 +1251,14 @@ class MemoryEntry(Base):
     """entry_id | text | 记忆条目标识"""
     agent_id = Column(Text, ForeignKey("agent.agent_id"), nullable=False)
     """agent_id | text | 归属主体"""
+    project_id = Column(Text, ForeignKey("project.project_id"), nullable=True)
+    """project_id | text | 项目范围；为空表示跨项目不共享"""
     scope = Column(Text, nullable=False)
-    """scope | text | working、project、longterm 或 shared"""
+    """scope | text | L0、L1、L2、L3；L0 工作上下文不落库"""
     kind = Column(Text, nullable=False)
-    """kind | text | observation、procedure、decision 或 fact"""
+    """kind | text | fact、procedure、decision、observation 或 reference"""
+    kind_detail = Column(Text, nullable=True)
+    """kind_detail | text | 条目细分说明"""
     content_ref = Column(Text, nullable=False)
     """content_ref | text | 内容存储引用"""
     content_digest = Column(Text, nullable=False)
@@ -1262,8 +1273,10 @@ class MemoryEntry(Base):
     """valid_from | timestamptz | 生效时间"""
     valid_until = Column(DateTime(timezone=True), nullable=True)
     """valid_until | timestamptz | 失效时间"""
+    validity = Column(JSON, nullable=True)
+    """validity | jsonb | 有效期条件，含 from、to、conditions"""
     access_level = Column(Text, nullable=False)
-    """access_level | text | 可见范围：private、team、department、project、company"""
+    """access_level | text | 可见范围：private、team、org"""
     sensitivity = Column(Text, nullable=False)
     """sensitivity | text | public、internal、confidential 或 restricted"""
     embedding_ref = Column(Text, nullable=True)
@@ -1448,8 +1461,9 @@ Task.project = relationship("Project", foreign_keys=[Task.project_id], lazy="sel
 Task.requirement_version = relationship("RequirementVersion", foreign_keys=[Task.requirement_version_id], lazy="select")
 Task.task = relationship("Task", foreign_keys=[Task.parent_task_id], lazy="select")
 Task.agent = relationship("Agent", foreign_keys=[Task.owner_agent_id], lazy="select")
+Task.agent_producer_agent_id = relationship("Agent", foreign_keys=[Task.producer_agent_id], lazy="select")
 TaskDependency.task = relationship("Task", foreign_keys=[TaskDependency.task_id], lazy="select")
-TaskDependency.task = relationship("Task", foreign_keys=[TaskDependency.depends_on_task_id], lazy="select")
+TaskDependency.task_depends_on_task_id = relationship("Task", foreign_keys=[TaskDependency.depends_on_task_id], lazy="select")
 TaskCriterion.task = relationship("Task", foreign_keys=[TaskCriterion.task_id], lazy="select")
 TaskCriterion.acceptance_criterion = relationship("AcceptanceCriterion", foreign_keys=[TaskCriterion.criterion_id], lazy="select")
 Milestone.project = relationship("Project", foreign_keys=[Milestone.project_id], lazy="select")
@@ -1466,7 +1480,7 @@ JobLease.job = relationship("Job", foreign_keys=[JobLease.job_id], lazy="select"
 Run.task = relationship("Task", foreign_keys=[Run.task_id], lazy="select")
 Run.job = relationship("Job", foreign_keys=[Run.job_id], lazy="select")
 Run.tool = relationship("Tool", foreign_keys=[Run.tool_id], lazy="select")
-Run.tool_version_rel = relationship("ToolVersion", foreign_keys=[Run.tool_version_id], lazy="select")
+Run.tool_version_tool_version_id = relationship("ToolVersion", foreign_keys=[Run.tool_version_id], lazy="select")
 Artifact.project = relationship("Project", foreign_keys=[Artifact.project_id], lazy="select")
 Artifact.agent = relationship("Agent", foreign_keys=[Artifact.created_by], lazy="select")
 Artifact.artifact_version = relationship("ArtifactVersion", foreign_keys=[Artifact.current_version_id], lazy="select")
@@ -1507,12 +1521,13 @@ ActionItem.task = relationship("Task", foreign_keys=[ActionItem.task_id], lazy="
 KnowledgeSource.project = relationship("Project", foreign_keys=[KnowledgeSource.project_id], lazy="select")
 Citation.knowledge_source = relationship("KnowledgeSource", foreign_keys=[Citation.source_id], lazy="select")
 MemoryEntry.agent = relationship("Agent", foreign_keys=[MemoryEntry.agent_id], lazy="select")
+MemoryEntry.project = relationship("Project", foreign_keys=[MemoryEntry.project_id], lazy="select")
 MemoryEntry.memory_entry = relationship("MemoryEntry", foreign_keys=[MemoryEntry.supersedes], lazy="select")
 MemorySource.memory_entry = relationship("MemoryEntry", foreign_keys=[MemorySource.entry_id], lazy="select")
 AgentProfile.agent = relationship("Agent", foreign_keys=[AgentProfile.agent_id], lazy="select")
 DispatchDecision.task = relationship("Task", foreign_keys=[DispatchDecision.task_id], lazy="select")
 DispatchDecision.agent = relationship("Agent", foreign_keys=[DispatchDecision.selected_agent_id], lazy="select")
-DispatchDecision.agent = relationship("Agent", foreign_keys=[DispatchDecision.created_by], lazy="select")
+DispatchDecision.agent_created_by = relationship("Agent", foreign_keys=[DispatchDecision.created_by], lazy="select")
 ModelInvocation.agent = relationship("Agent", foreign_keys=[ModelInvocation.agent_id], lazy="select")
 ModelInvocation.task = relationship("Task", foreign_keys=[ModelInvocation.task_id], lazy="select")
 ModelInvocation.model_profile = relationship("ModelProfile", foreign_keys=[ModelInvocation.model_profile_id], lazy="select")

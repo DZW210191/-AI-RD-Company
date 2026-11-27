@@ -14,15 +14,18 @@ from sqlalchemy.orm import Session
 
 from .models import (
     Agent,
+    AgentProfile,
     CapabilityAvailability,
     Department,
     Discipline,
     Lab,
     LabCapability,
+    Membership,
     ModelProfile,
     Organization,
     Role,
     Tool,
+    ToolVersion,
 )
 
 ORG_ID = "org_1"
@@ -59,6 +62,33 @@ AGENTS = [
     ("agent:reviewer", "独立复核人", "agent", "dept_qa", "role_reviewer", "model_default"),
     ("auditor:trace", "追溯审计员", "auditor", "dept_qa", "role_auditor", None),
     ("service:scheduler", "调度服务", "service", "dept_tool", "role_service", None),
+]
+
+# ---------- 上级关系（供独立性检查的上下级回避使用） ----------
+MANAGERS = [
+    ("agent:pm", "user:ceo"),
+    ("agent:comm", "agent:pm"),
+    ("agent:reviewer", "user:ceo"),
+]
+
+# ---------- 岗位能力画像（11 文档第二章） ----------
+# agent_id, capabilities, tools, data_levels, model_profile_ids,
+# availability, max_concurrency, weights
+PROFILES = [
+    ("agent:pm", {"plan": 90, "requirement": 85, "review_coord": 60},
+     ["tool_doc_render", "tool_file_store"], ["public", "internal", "confidential"],
+     ["model_default"], "available", 4,
+     {"w_cap": 0.40, "w_load": 0.20, "w_wait": 0.15, "w_hist": 0.20, "w_pref": 0.05}),
+    ("agent:comm", {"comm_sim": 90, "signal_analysis": 80, "doc_render": 60},
+     ["tool_comm_sim", "tool_plot", "tool_doc_render", "tool_file_store"],
+     ["public", "internal", "confidential"],
+     ["model_default", "model_restricted"], "available", 3,
+     {"w_cap": 0.40, "w_load": 0.20, "w_wait": 0.15, "w_hist": 0.20, "w_pref": 0.05}),
+    ("agent:reviewer", {"independent_review": 90, "signal_analysis": 70},
+     ["tool_comm_sim", "tool_hash_verify", "tool_doc_render"],
+     ["public", "internal", "confidential"],
+     ["model_default", "model_restricted"], "available", 2,
+     {"w_cap": 0.40, "w_load": 0.20, "w_wait": 0.15, "w_hist": 0.20, "w_pref": 0.05}),
 ]
 
 # ---------- 模型配置 ----------
@@ -206,8 +236,27 @@ def seed(session: Session) -> None:
                 department_id=dept, manager_agent_id=None, role_id=role,
                 model_profile_id=mp, status="active", secret_hash=None, created_at=NOW))
 
+    # 上级关系：CEO 之下设项目经理与复核人，供独立性检查的上下级回避使用。
+    for aid, manager in MANAGERS:
+        a = session.get(Agent, aid)
+        if a is not None and a.manager_agent_id is None:
+            a.manager_agent_id = manager
+
+    _seed_profiles(session)
     _seed_tools(session)
     _seed_labs(session)
+    session.flush()
+
+
+def _seed_profiles(session: Session) -> None:
+    """岗位能力画像。能力、工具与数据等级由岗位资源授权决定，不由模型自述。"""
+    for aid, caps, tools, levels, profiles, avail, conc, weights in PROFILES:
+        if session.get(AgentProfile, aid) is None:
+            session.add(AgentProfile(
+                agent_id=aid, capabilities=caps, tools=tools,
+                data_levels=levels, model_profile_ids=profiles,
+                availability=avail, max_concurrency=conc, current_load=0,
+                weights=weights, updated_at=NOW))
     session.flush()
 
 
@@ -240,6 +289,39 @@ def _seed_tools(session: Session) -> None:
                 name,
                 ("L1 参考信号 / L2 误码率 / L3 曲线对比"
                  if tool_id == "tool_comm_sim" else "L2"))))
+    _seed_tool_versions(session)
+
+
+def _seed_tool_versions(session: Session) -> None:
+    """工具版本登记。复现绑定四要素缺一的工具不予登记。
+
+    镜像 digest 与依赖锁哈希为占位值，正式接入时由工具接入清单填充。
+    """
+    for tool_id, name, layer, disc, owner, avail, gap in PLATFORM_TOOLS:
+        _add_tool_version(session, tool_id, name)
+    for tool_id, name, disc, owner, avail, gap in DISCIPLINE_TOOLS:
+        _add_tool_version(session, tool_id, name)
+
+
+def _add_tool_version(session: Session, tool_id: str, name: str) -> None:
+    tv_id = "tv_%s" % tool_id.replace("tool_", "")
+    if session.get(ToolVersion, tv_id) is not None:
+        return
+    session.add(ToolVersion(
+        tool_version_id=tv_id, tool_id=tool_id, version="1.0.0",
+        image_digest=_stable_digest("image:" + tool_id),
+        toolchain_lock_sha256=_stable_digest("lock:" + name),
+        rng_algorithm="PCG64", default_seed=20260101,
+        thread_count=1, float_mode="IEEE754",
+        validated_at=NOW, validation_report={"state": "passed", "checks": []},
+        created_at=NOW))
+
+
+def _stable_digest(text: str) -> str:
+    """跨进程稳定的摘要。内置 hash 受 PYTHONHASHSEED 影响，不能用于登记值。"""
+    import hashlib
+
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _seed_labs(session: Session) -> None:

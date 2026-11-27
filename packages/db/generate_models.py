@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """由 13 文档的 _db_schema.py 生成 SQLAlchemy 模型。
 
-权威来源：AI-RD-Company-Development-Kit/_src/_db_schema.py（51 表 / 467 字段）。
+权威来源：AI-RD-Company-Development-Kit/_src/_db_schema.py（51 表 / 473 字段）。
 破坏性变更先改 13 文档，再重跑本脚本。
 """
 import io, os, re, sys, importlib.util
@@ -132,17 +132,20 @@ def gen():
 
     # 关系
     lines.append('')
+    taken: dict[str, set[str]] = {}
     for t in tabs:
         table = t[0]
         cls = "".join(p[:1].upper() + p[1:] for p in table.split("_"))
+        cls_taken = taken.setdefault(cls, set())
         for fname, ftype, nullable, constraint, desc in t[2]:
             fk = fk_ref(constraint)
             if not fk:
                 continue
             tcls = "".join(p[:1].upper() + p[1:] for p in fk.split("_"))
             rel_name = singular(fk)
-            if hasattr_name(cls, rel_name, t):
-                rel_name = rel_name + "_rel"
+            if hasattr_name(cls, rel_name, t) or rel_name in cls_taken:
+                rel_name = rel_name + "_" + fname
+            cls_taken.add(rel_name)
             lines.append('%s.%s = relationship("%s", foreign_keys=[%s.%s], lazy="select")' % (
                 cls, rel_name, tcls, cls, fname))
 

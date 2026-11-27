@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""数据模型门禁：模型必须与 13 文档的 51 表 / 467 字段一致。
+"""数据模型门禁：模型必须与 13 文档的 51 表 / 473 字段一致。
 
 13 文档的 schema 数据由 _db_schema.py 提供；models.py 由 generate_models.py 生成。
 本测试防止模型与文档脱节。
@@ -36,7 +36,7 @@ def tables(schema):
 
 def test_table_and_field_counts(tables):
     assert len(tables) == 51
-    assert sum(len(t[2]) for t in tables) == 467
+    assert sum(len(t[2]) for t in tables) == 473
 
 
 def test_model_tables_match_doc(tables):

@@ -987,6 +987,79 @@ paths:
         schema:
           type: string
         description: 路径参数 id
+  /v1/projects/{id}/status:
+    post:
+      operationId: v1_projects_id_status_post
+      summary: 项目状态迁移
+      tags:
+      - 项目与指令
+      x-permission: ceo
+      x-source: 本文件新增
+      x-key-params: to_status、expected_revision、reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project_id:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: 迁移后的项目状态
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 递增后的乐观并发版本
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to_status:
+                  type: string
+                  x-doc-type: string
+                  description: 目标状态，取自项目状态机
+                expected_revision:
+                  type: integer
+                  x-doc-type: integer
+                  description: 乐观并发版本；不匹配返回 409 REVISION_CONFLICT
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 变更理由，1 至 2000 字符
+              required:
+              - to_status
   /v1/projects/{id}/milestones:
     get:
       operationId: v1_projects_id_milestones_get
@@ -2575,6 +2648,120 @@ paths:
                   description: 续租时长秒数
               required:
               - lease_token
+  /v1/jobs/{id}/cancel:
+    post:
+      operationId: v1_jobs_id_cancel_post
+      summary: 人工取消或抢占作业，作废当前租约
+      tags:
+      - 运行 证据与产物
+      x-permission: ceo
+      x-source: 本文件新增
+      x-key-params: reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id:
+                    type: string
+                    x-doc-type: string
+                  state:
+                    type: string
+                    x-doc-type: string
+                    description: 取消后的作业状态，取 cancelled
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 取消理由，1 至 2000 字符
+  /v1/jobs/reclaim:
+    post:
+      operationId: v1_jobs_reclaim_post
+      summary: 回收超时租约，作业回队
+      tags:
+      - 运行 证据与产物
+      x-permission: service
+      x-source: 本文件新增
+      x-key-params: job_id
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reclaimed:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 被回收的作业 id 列表
+                  count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 回收数量
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                job_id:
+                  type: string
+                  x-doc-type: string
+                  description: 指定作业；缺省为回收全部超时租约
   /v1/runs:
     post:
       operationId: v1_runs_post
@@ -2765,6 +2952,14 @@ paths:
                     x-doc-type: object
                     additionalProperties: true
                     description: 复现绑定要素
+                  failure_reason:
+                    type: string
+                    x-doc-type: string
+                    description: 失败原因；超时回收为 lease_timeout，取消为 cancelled
+                  retryable:
+                    type: boolean
+                    x-doc-type: boolean
+                    description: 是否可重试；超时回收为 true
                   started_at:
                     type: string
                     x-doc-type: string
@@ -3519,6 +3714,57 @@ paths:
                   type: string
                   x-doc-type: string
                   description: 指定版本；缺省为最新版本
+  /v1/downloads:
+    get:
+      operationId: v1_downloads_get
+      summary: 凭据兑换下载内容
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 02 已有
+      x-key-params: ticket
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: string
+                    x-doc-type: string
+                    description: 产物内容；按 media_type 以二进制流返回，不包信封
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ticket:
+                  type: string
+                  x-doc-type: string
+                  description: 下载凭据，取自 download_url 的查询参数
+              required:
+              - ticket
   /v1/tasks/{id}/reviews:
     post:
       operationId: v1_tasks_id_reviews_post

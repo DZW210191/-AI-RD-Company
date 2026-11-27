@@ -674,6 +674,54 @@
           ]
         },
         {
+          "method": "POST",
+          "path": "/v1/projects/{id}/status",
+          "summary": "项目状态迁移",
+          "key_params": "to_status、expected_revision、reason",
+          "permission": "ceo",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "to_status",
+              "type": "string",
+              "required": "是",
+              "constraint": "目标状态，取自项目状态机"
+            },
+            {
+              "name": "expected_revision",
+              "type": "integer",
+              "required": "否",
+              "constraint": "乐观并发版本；不匹配返回 409 REVISION_CONFLICT"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "变更理由，1 至 2000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "迁移后的项目状态"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "递增后的乐观并发版本"
+            }
+          ]
+        },
+        {
           "method": "GET",
           "path": "/v1/projects/{id}/milestones",
           "summary": "里程碑与截止条件",
@@ -1758,6 +1806,66 @@
         },
         {
           "method": "POST",
+          "path": "/v1/jobs/{id}/cancel",
+          "summary": "人工取消或抢占作业，作废当前租约",
+          "key_params": "reason",
+          "permission": "ceo",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "取消理由，1 至 2000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "job_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "required": "是",
+              "constraint": "取消后的作业状态，取 cancelled"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/jobs/reclaim",
+          "summary": "回收超时租约，作业回队",
+          "key_params": "job_id",
+          "permission": "service",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "job_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "指定作业；缺省为回收全部超时租约"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "reclaimed",
+              "type": "array",
+              "required": "是",
+              "constraint": "被回收的作业 id 列表"
+            },
+            {
+              "name": "count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "回收数量"
+            }
+          ]
+        },
+        {
+          "method": "POST",
           "path": "/v1/runs",
           "summary": "提交运行结果",
           "key_params": "task_id、attempt、tool_version、input_digests、exit_code、output_refs、logs_ref、validation_results",
@@ -1932,6 +2040,18 @@
               "type": "object",
               "required": "否",
               "constraint": "复现绑定要素"
+            },
+            {
+              "name": "failure_reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "失败原因；超时回收为 lease_timeout，取消为 cancelled"
+            },
+            {
+              "name": "retryable",
+              "type": "boolean",
+              "required": "否",
+              "constraint": "是否可重试；超时回收为 true"
             },
             {
               "name": "started_at",
@@ -2425,6 +2545,30 @@
               "type": "string",
               "required": "是",
               "constraint": "凭据到期时间戳"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/downloads",
+          "summary": "凭据兑换下载内容",
+          "key_params": "ticket",
+          "permission": "member",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "ticket",
+              "type": "string",
+              "required": "是",
+              "constraint": "下载凭据，取自 download_url 的查询参数"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "content",
+              "type": "string",
+              "required": "是",
+              "constraint": "产物内容；按 media_type 以二进制流返回，不包信封"
             }
           ]
         }

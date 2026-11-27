@@ -45,13 +45,13 @@ def errors():
 
 
 def test_counts_match_doc_06(data, openapi, events, errors):
-    """06 文档登记的计数：77 端点 / 49 事件 / 35 错误码。"""
+    """06 文档登记的计数：81 端点 / 49 事件 / 35 错误码。"""
     flat = [e for g in data["groups"] for e in g["endpoints"]]
-    assert len(flat) == 77
+    assert len(flat) == 81
     assert len(data["events"]) == 49
     assert len(data["errors"]) == 35
     ops = sum(len(v) for v in openapi["paths"].values())
-    assert ops == 77
+    assert ops == 81
     assert events["count"] == 49
     assert errors["count"] == 35
 
@@ -100,7 +100,7 @@ def test_generated_matches_yaml(events, errors):
     """generated/contracts.py 必须与 yaml 产物一致（同一次构建产出）。"""
     assert len(gen.EVENT_SPECS) == events["count"]
     assert len(gen.ERROR_CODES) == errors["count"]
-    assert len(gen.ENDPOINT_SPECS) == 77
+    assert len(gen.ENDPOINT_SPECS) == 81
     assert {e.type for e in gen.EVENT_SPECS} == {e["type"] for e in events["events"]}
     assert {e["code"] for e in gen.ERROR_CODES} == {e["code"] for e in errors["errors"]}
 
