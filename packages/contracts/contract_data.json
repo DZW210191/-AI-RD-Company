@@ -1,0 +1,4902 @@
+{
+  "schema_version": 1,
+  "source": "AI-RD-Company-Development-Kit/06-api-and-event-contract.docx",
+  "groups": [
+    {
+      "name": "项目与指令",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/projects",
+          "summary": "创建项目",
+          "key_params": "name、domain、target_os、budget、deadline",
+          "permission": "ceo",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "name",
+              "type": "string",
+              "required": "是",
+              "constraint": "1 至 120 字符"
+            },
+            {
+              "name": "domain",
+              "type": "string",
+              "required": "是",
+              "constraint": "学科域，取 09 登记的十学科之一或跨学科"
+            },
+            {
+              "name": "target_os",
+              "type": "string",
+              "required": "是",
+              "constraint": "目标操作系统及版本"
+            },
+            {
+              "name": "budget",
+              "type": "object",
+              "required": "是",
+              "constraint": "含 amount 数值与 currency 枚举 USD 或 CNY"
+            },
+            {
+              "name": "deadline",
+              "type": "string",
+              "required": "否",
+              "constraint": "ISO 8601 日期；缺省表示无截止"
+            },
+            {
+              "name": "acceptance",
+              "type": "array",
+              "required": "否",
+              "constraint": "初始验收项草案，元素含 criterion_key 与 expected"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 p_ 加短标识，全局唯一"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "planning"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "乐观并发版本，初始为 1"
+            },
+            {
+              "name": "created_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "ISO 8601 时间戳"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects",
+          "summary": "项目列表，支持筛选与分页",
+          "key_params": "status、owner_org、cursor、limit",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "status",
+              "type": "string",
+              "required": "否",
+              "constraint": "按项目状态过滤，多值逗号分隔"
+            },
+            {
+              "name": "owner_org",
+              "type": "string",
+              "required": "否",
+              "constraint": "按所属组织过滤"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标，来自上次响应 meta.next_cursor"
+            },
+            {
+              "name": "limit",
+              "type": "integer",
+              "required": "否",
+              "constraint": "每页条数，默认 50，上限 200"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "项目摘要列表，元素含 project_id、name、status、budget_used、task_count"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "筛选后总数"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}",
+          "summary": "项目详情",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "domain",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "当前项目状态，取自项目状态机"
+            },
+            {
+              "name": "target_os",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "budget",
+              "type": "object",
+              "required": "是",
+              "constraint": "含 amount、spent、projected、currency"
+            },
+            {
+              "name": "deadline",
+              "type": "string",
+              "required": "否",
+              "constraint": "—"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "乐观并发版本"
+            },
+            {
+              "name": "settings",
+              "type": "object",
+              "required": "是",
+              "constraint": "项目配置，含并发上限、租约时长、权重、保留策略"
+            },
+            {
+              "name": "created_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/projects/{id}",
+          "summary": "更新项目元数据与预算",
+          "key_params": "expected_revision",
+          "permission": "ceo",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "expected_revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "必须等于当前 revision，否则返回 409 REVISION_CONFLICT"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": "否",
+              "constraint": "至少提供一项可改字段"
+            },
+            {
+              "name": "budget",
+              "type": "object",
+              "required": "否",
+              "constraint": "含 amount 与 currency；追加预算需单独权限"
+            },
+            {
+              "name": "deadline",
+              "type": "string",
+              "required": "否",
+              "constraint": "ISO 8601 日期"
+            },
+            {
+              "name": "settings",
+              "type": "object",
+              "required": "否",
+              "constraint": "项目配置覆盖项，含并发上限、租约时长、权重"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "递增后的版本号"
+            },
+            {
+              "name": "updated_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/projects/{id}/directions",
+          "summary": "提交 CEO 指令及附件引用",
+          "key_params": "instruction、attachments、target_os、delivery_format、budget、deadline、acceptance",
+          "permission": "ceo",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "instruction",
+              "type": "string",
+              "required": "是",
+              "constraint": "CEO 指令正文，1 至 20000 字符"
+            },
+            {
+              "name": "attachments",
+              "type": "array",
+              "required": "否",
+              "constraint": "附件引用列表，元素含 artifact_version_id"
+            },
+            {
+              "name": "target_os",
+              "type": "string",
+              "required": "是",
+              "constraint": "目标操作系统及版本"
+            },
+            {
+              "name": "delivery_format",
+              "type": "array",
+              "required": "是",
+              "constraint": "交付格式枚举，含 docx、csv、png、svg、zip、native"
+            },
+            {
+              "name": "budget",
+              "type": "object",
+              "required": "是",
+              "constraint": "含 amount 与 currency"
+            },
+            {
+              "name": "deadline",
+              "type": "string",
+              "required": "否",
+              "constraint": "ISO 8601 日期"
+            },
+            {
+              "name": "acceptance",
+              "type": "array",
+              "required": "否",
+              "constraint": "CEO 提出的验收要点，元素含 criterion_key 与 expected"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "direction_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 dir_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "submitted 或 analyzing"
+            },
+            {
+              "name": "requirement_version_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "意图分析完成后生成，此时为 null"
+            },
+            {
+              "name": "clarification_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "待澄清问题数，初始为 0"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/directions",
+          "summary": "指令历史",
+          "key_params": "cursor",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "指令摘要列表，含 direction_id、instruction_digest、status、created_at"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/directions/{id}",
+          "summary": "指令详情与意图分析结果",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "direction_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "instruction",
+              "type": "string",
+              "required": "是",
+              "constraint": "原始指令正文"
+            },
+            {
+              "name": "attachments",
+              "type": "array",
+              "required": "否",
+              "constraint": "附件引用"
+            },
+            {
+              "name": "intent_summary",
+              "type": "object",
+              "required": "否",
+              "constraint": "意图分析结果，含 dimension、level、evidence_refs、gap、impact"
+            },
+            {
+              "name": "confidence_by_dimension",
+              "type": "object",
+              "required": "否",
+              "constraint": "各维度置信度，取 high、medium、low"
+            },
+            {
+              "name": "assumptions",
+              "type": "array",
+              "required": "否",
+              "constraint": "已声明假设列表"
+            },
+            {
+              "name": "clarifications",
+              "type": "array",
+              "required": "否",
+              "constraint": "待澄清问题列表，含 question_id、question、blocking_criterion_ids"
+            },
+            {
+              "name": "requirement_version_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "—"
+            },
+            {
+              "name": "deliverables",
+              "type": "array",
+              "required": "否",
+              "constraint": "交付物清单"
+            },
+            {
+              "name": "acceptance_criteria",
+              "type": "array",
+              "required": "否",
+              "constraint": "验收项清单，含 criterion_id、expected、procedure、mandatory"
+            },
+            {
+              "name": "tasks",
+              "type": "array",
+              "required": "否",
+              "constraint": "任务书，含 key、parent_key、owner_role、depends_on、criterion_ids"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/directions/{id}/clarifications",
+          "summary": "待澄清事项清单",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "待澄清问题列表，含 question_id、question、blocking_criterion_ids、asked_at"
+            },
+            {
+              "name": "pending_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "未答复问题数"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/directions/{id}/clarifications/{qid}/answer",
+          "summary": "CEO 答复澄清问题",
+          "key_params": "answer",
+          "permission": "ceo",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "answer",
+              "type": "string",
+              "required": "是",
+              "constraint": "答复正文，1 至 4000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "question_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "answered_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "pending_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "答复后剩余问题数"
+            },
+            {
+              "name": "requirement_version_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "全部关键问题答复后生成的冻结需求版本"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/snapshot",
+          "summary": "项目状态快照、任务摘要与事件游标",
+          "key_params": "include",
+          "permission": "member",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "include",
+              "type": "string",
+              "required": "否",
+              "constraint": "逗号分隔的附加内容，取 tasks、runs、blockers、artifacts"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "当前项目状态"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "tasks",
+              "type": "array",
+              "required": "是",
+              "constraint": "任务摘要，含 task_id、key、title、status、owner_id、blocked_reason"
+            },
+            {
+              "name": "blockers",
+              "type": "array",
+              "required": "否",
+              "constraint": "阻塞项，含 task_id、reason、blocking_task_ids"
+            },
+            {
+              "name": "budget",
+              "type": "object",
+              "required": "是",
+              "constraint": "含 amount、spent、projected"
+            },
+            {
+              "name": "event_cursor",
+              "type": "string",
+              "required": "是",
+              "constraint": "可用于订阅增量事件的当前 seq"
+            },
+            {
+              "name": "server_time",
+              "type": "string",
+              "required": "是",
+              "constraint": "服务端时间戳"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/events",
+          "summary": "SSE 增量事件订阅",
+          "key_params": "Last-Event-ID、types、since_seq",
+          "permission": "member",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "Last-Event-ID",
+              "type": "string",
+              "required": "否",
+              "constraint": "请求头，携带上次收到的最后事件 id"
+            },
+            {
+              "name": "types",
+              "type": "string",
+              "required": "否",
+              "constraint": "逗号分隔的事件类型过滤；缺省订阅全部"
+            },
+            {
+              "name": "since_seq",
+              "type": "integer",
+              "required": "否",
+              "constraint": "从指定 seq 之后开始推送"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "event",
+              "type": "object",
+              "required": "否",
+              "constraint": "SSE data 字段，事件信封结构，含 id、seq、type、actor_id、occurred_at、payload"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/timeline",
+          "summary": "项目活动时间线",
+          "key_params": "cursor、entity_type、actor_id",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            },
+            {
+              "name": "entity_type",
+              "type": "string",
+              "required": "否",
+              "constraint": "过滤实体类型，取 task、run、meeting、memory、release"
+            },
+            {
+              "name": "actor_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "过滤操作者，含类型前缀"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "时间线条目，含 occurred_at、entity_type、entity_id、summary、actor_id、ref"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/dependencies",
+          "summary": "跨项目依赖图",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "nodes",
+              "type": "array",
+              "required": "是",
+              "constraint": "依赖图节点，含 task_id、key、status"
+            },
+            {
+              "name": "edges",
+              "type": "array",
+              "required": "是",
+              "constraint": "依赖边，含 from_task_id、to_task_id、type"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/milestones",
+          "summary": "里程碑与截止条件",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "里程碑，含 milestone_id、title、due_at、exit_conditions、status"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/disciplines",
+          "summary": "学科范围登记表，含研究增量与接入顺序",
+          "key_params": "status、institute",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "status",
+              "type": "string",
+              "required": "否",
+              "constraint": "按接入状态过滤，取 available、pending、blocked"
+            },
+            {
+              "name": "institute",
+              "type": "string",
+              "required": "否",
+              "constraint": "按研究院过滤"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "学科登记项，含 code、name、institute、research_delta、activation_order、status、gap_reason"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/disciplines/{code}",
+          "summary": "单个学科的完整登记",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "code",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 DS-06"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "institute",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "core_question",
+              "type": "string",
+              "required": "是",
+              "constraint": "核心研究问题"
+            },
+            {
+              "name": "research_delta",
+              "type": "string",
+              "required": "是",
+              "constraint": "研究增量定义"
+            },
+            {
+              "name": "deliverables",
+              "type": "array",
+              "required": "是",
+              "constraint": "交付物形态"
+            },
+            {
+              "name": "verification",
+              "type": "string",
+              "required": "是",
+              "constraint": "验证方式"
+            },
+            {
+              "name": "dependencies",
+              "type": "array",
+              "required": "是",
+              "constraint": "依赖与许可要求"
+            },
+            {
+              "name": "gap_reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "待接入时的缺口说明；available 时为 null"
+            },
+            {
+              "name": "linked_tools",
+              "type": "array",
+              "required": "是",
+              "constraint": "关联工具条目，含 tool_id、version、availability"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "available、pending 或 blocked"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "需求 任务与验收",
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/requirements",
+          "summary": "需求版本列表",
+          "key_params": "cursor",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "需求版本列表，含 requirement_version_id、version_no、frozen_at、criterion_count"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/projects/{id}/requirements",
+          "summary": "冻结新需求版本",
+          "key_params": "base_version、deliverables、constraints、acceptance_criteria",
+          "permission": "pm",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "base_version",
+              "type": "string",
+              "required": "否",
+              "constraint": "基线需求版本；首次冻结为 null"
+            },
+            {
+              "name": "deliverables",
+              "type": "array",
+              "required": "是",
+              "constraint": "交付物定义，元素含 type、format、target"
+            },
+            {
+              "name": "constraints",
+              "type": "object",
+              "required": "否",
+              "constraint": "约束项，含 target_os、runtime、licenses、data_policy"
+            },
+            {
+              "name": "acceptance_criteria",
+              "type": "array",
+              "required": "是",
+              "constraint": "验收项，含 criterion_key、expected、procedure、mandatory、target_environment、tolerance_ref"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "requirement_version_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 rv_ 加短标识"
+            },
+            {
+              "name": "version_no",
+              "type": "integer",
+              "required": "是",
+              "constraint": "版本序号，从 1 起递增"
+            },
+            {
+              "name": "frozen_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "冻结时间戳"
+            },
+            {
+              "name": "criterion_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "本版本全部验收项 id 列表"
+            },
+            {
+              "name": "base_version",
+              "type": "string",
+              "required": "否",
+              "constraint": "基线版本；首次为 null"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/requirements/{id}",
+          "summary": "需求版本详情与差异",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "requirement_version_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "version_no",
+              "type": "integer",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "base_version",
+              "type": "string",
+              "required": "否",
+              "constraint": "—"
+            },
+            {
+              "name": "deliverables",
+              "type": "array",
+              "required": "是",
+              "constraint": "交付物定义"
+            },
+            {
+              "name": "constraints",
+              "type": "object",
+              "required": "否",
+              "constraint": "约束项"
+            },
+            {
+              "name": "acceptance_criteria",
+              "type": "array",
+              "required": "是",
+              "constraint": "验收项完整定义"
+            },
+            {
+              "name": "frozen_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/requirements/{id}/diff",
+          "summary": "与基线版本的差异",
+          "key_params": "base_version",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "base_version",
+              "type": "string",
+              "required": "否",
+              "constraint": "对比基线；缺省与上一版本对比"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "requirement_version_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "base_version",
+              "type": "string",
+              "required": "否",
+              "constraint": "—"
+            },
+            {
+              "name": "added_criteria",
+              "type": "array",
+              "required": "是",
+              "constraint": "新增验收项 id 列表"
+            },
+            {
+              "name": "removed_criteria",
+              "type": "array",
+              "required": "是",
+              "constraint": "移除验收项 id 列表"
+            },
+            {
+              "name": "modified_criteria",
+              "type": "array",
+              "required": "是",
+              "constraint": "变更项，含 criterion_id、before、after"
+            },
+            {
+              "name": "deliverable_changes",
+              "type": "array",
+              "required": "是",
+              "constraint": "交付物变更"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/requirements/{id}/approvals",
+          "summary": "申请变更审批",
+          "key_params": "change_summary、affected_criterion_ids",
+          "permission": "supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "change_summary",
+              "type": "string",
+              "required": "是",
+              "constraint": "变更说明，1 至 4000 字符"
+            },
+            {
+              "name": "affected_criterion_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "受影响验收项 id 列表"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "approval_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 appr_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "pending"
+            },
+            {
+              "name": "requested_by",
+              "type": "string",
+              "required": "是",
+              "constraint": "含类型前缀的 actor_id"
+            },
+            {
+              "name": "created_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/requirements/{id}/approvals",
+          "summary": "审批记录",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "审批记录，含 approval_id、status、requested_by、decided_by、change_summary、decided_at"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/criteria",
+          "summary": "验收矩阵",
+          "key_params": "mandatory_only、status",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "mandatory_only",
+              "type": "boolean",
+              "required": "否",
+              "constraint": "仅返回强制验收项"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "否",
+              "constraint": "按验收项状态过滤，取 pending、accepted、rework、blocked"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "验收项，含 criterion_id、key、expected、procedure、mandatory、status、target_environment、tolerance_ref、latest_result"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/criteria/{cid}",
+          "summary": "单项验收条件详情与结果",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "criterion_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "requirement_version_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "key",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "expected",
+              "type": "string",
+              "required": "是",
+              "constraint": "预期结果描述"
+            },
+            {
+              "name": "procedure",
+              "type": "string",
+              "required": "是",
+              "constraint": "验证方法"
+            },
+            {
+              "name": "mandatory",
+              "type": "boolean",
+              "required": "是",
+              "constraint": "是否为强制验收项"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "pending、accepted、rework 或 blocked"
+            },
+            {
+              "name": "target_environment",
+              "type": "string",
+              "required": "是",
+              "constraint": "目标环境描述"
+            },
+            {
+              "name": "tolerance_ref",
+              "type": "string",
+              "required": "否",
+              "constraint": "容差登记表条目引用；未登记视为未通过"
+            },
+            {
+              "name": "results",
+              "type": "array",
+              "required": "是",
+              "constraint": "历次复核结果，含 review_id、actual、status、evidence_ids、reproduce_steps"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/projects/{id}/tasks",
+          "summary": "任务列表，支持状态与负责人筛选",
+          "key_params": "status、owner_id、criterion_ids、cursor",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "status",
+              "type": "string",
+              "required": "否",
+              "constraint": "按任务状态过滤，多值逗号分隔"
+            },
+            {
+              "name": "owner_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "按负责人过滤"
+            },
+            {
+              "name": "criterion_ids",
+              "type": "string",
+              "required": "否",
+              "constraint": "按承担的验收项过滤"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "任务摘要，含 task_id、key、title、status、owner_id、priority、criterion_ids、blocked_reason"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/projects/{id}/tasks",
+          "summary": "创建任务",
+          "key_params": "key、parent_id、owner_id、inputs、outputs、depends_on、criterion_ids、priority",
+          "permission": "pm",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "key",
+              "type": "string",
+              "required": "是",
+              "constraint": "项目内唯一任务键，1 至 64 字符"
+            },
+            {
+              "name": "parent_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "父任务 id；顶层为 null"
+            },
+            {
+              "name": "owner_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "负责智能体 id；空表示待调度"
+            },
+            {
+              "name": "inputs",
+              "type": "array",
+              "required": "是",
+              "constraint": "输入引用，元素含 type、ref、content_type"
+            },
+            {
+              "name": "outputs",
+              "type": "array",
+              "required": "是",
+              "constraint": "期望产出，元素含 type、format"
+            },
+            {
+              "name": "depends_on",
+              "type": "array",
+              "required": "是",
+              "constraint": "前置任务 id 列表；必须无环"
+            },
+            {
+              "name": "criterion_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "承担的验收项 id 列表"
+            },
+            {
+              "name": "priority",
+              "type": "integer",
+              "required": "否",
+              "constraint": "优先级，缺省 0，数值越大越优先"
+            },
+            {
+              "name": "required_capabilities",
+              "type": "array",
+              "required": "否",
+              "constraint": "所需能力标签集合，缺省由角色推导"
+            },
+            {
+              "name": "required_tools",
+              "type": "array",
+              "required": "否",
+              "constraint": "所需工具与版本约束"
+            },
+            {
+              "name": "required_data_level",
+              "type": "string",
+              "required": "否",
+              "constraint": "可接触的最高数据等级，取 public、internal、confidential、restricted"
+            },
+            {
+              "name": "review_only",
+              "type": "boolean",
+              "required": "否",
+              "constraint": "是否为独立复核任务"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 task_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "draft"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "初始为 1"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tasks/{id}",
+          "summary": "任务详情",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "key",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "title",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "当前任务状态"
+            },
+            {
+              "name": "owner_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "负责人；待调度时为 null"
+            },
+            {
+              "name": "priority",
+              "type": "integer",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "inputs",
+              "type": "array",
+              "required": "是",
+              "constraint": "输入引用"
+            },
+            {
+              "name": "outputs",
+              "type": "array",
+              "required": "是",
+              "constraint": "期望产出"
+            },
+            {
+              "name": "depends_on",
+              "type": "array",
+              "required": "是",
+              "constraint": "前置任务"
+            },
+            {
+              "name": "criterion_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "承担的验收项"
+            },
+            {
+              "name": "required_capabilities",
+              "type": "array",
+              "required": "否",
+              "constraint": "所需能力标签"
+            },
+            {
+              "name": "review_only",
+              "type": "boolean",
+              "required": "是",
+              "constraint": "是否为复核任务"
+            },
+            {
+              "name": "blocked_reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "阻塞时的具名原因"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/tasks/{id}",
+          "summary": "修改任务范围、负责人、优先级",
+          "key_params": "expected_revision",
+          "permission": "supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "expected_revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "必须等于当前 revision，否则返回 409 REVISION_CONFLICT"
+            },
+            {
+              "name": "owner_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "变更负责人；空字符串表示置为待调度"
+            },
+            {
+              "name": "priority",
+              "type": "integer",
+              "required": "否",
+              "constraint": "优先级"
+            },
+            {
+              "name": "title",
+              "type": "string",
+              "required": "否",
+              "constraint": "标题"
+            },
+            {
+              "name": "inputs",
+              "type": "array",
+              "required": "否",
+              "constraint": "输入引用；不覆盖已有产物"
+            },
+            {
+              "name": "outputs",
+              "type": "array",
+              "required": "否",
+              "constraint": "期望产出"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "递增后版本号"
+            },
+            {
+              "name": "owner_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "变更后负责人"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/tasks/{id}/transitions",
+          "summary": "受控状态变更",
+          "key_params": "to_status、expected_revision、reason、evidence_refs",
+          "permission": "按状态判定",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "to_status",
+              "type": "string",
+              "required": "是",
+              "constraint": "目标状态，取自任务状态机"
+            },
+            {
+              "name": "expected_revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "乐观并发校验"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "变更理由；blocked 与 rework 必填"
+            },
+            {
+              "name": "evidence_refs",
+              "type": "array",
+              "required": "否",
+              "constraint": "关联证据引用，元素含 type、ref"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "from_status",
+              "type": "string",
+              "required": "是",
+              "constraint": "迁移前状态"
+            },
+            {
+              "name": "to_status",
+              "type": "string",
+              "required": "是",
+              "constraint": "迁移后状态"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "递增后版本号"
+            },
+            {
+              "name": "transition_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 tr_ 加短标识"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tasks/{id}/dependencies",
+          "summary": "前置与后继任务",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "predecessors",
+              "type": "array",
+              "required": "是",
+              "constraint": "前置任务，含 task_id、key、status"
+            },
+            {
+              "name": "successors",
+              "type": "array",
+              "required": "是",
+              "constraint": "后继任务，含 task_id、key、status"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tasks/{id}/runs",
+          "summary": "该任务的全部运行记录",
+          "key_params": "cursor",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "运行记录，含 run_id、attempt、tool_version、exit_code、started_at、ended_at、status"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tasks/{id}/history",
+          "summary": "可重放的状态历史",
+          "key_params": "cursor",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "历史条目，含 transition_id、from_status、to_status、actor_id、occurred_at、reason、revision"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "运行 证据与产物",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/jobs/{id}/lease",
+          "summary": "Worker 领取作业并取得租约代次",
+          "key_params": "worker_id、lease_seconds",
+          "permission": "service",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "worker_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "领取作业的 Worker 标识"
+            },
+            {
+              "name": "lease_seconds",
+              "type": "integer",
+              "required": "否",
+              "constraint": "租约时长秒数，不得超过项目配置上限"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "lease_token",
+              "type": "string",
+              "required": "是",
+              "constraint": "续租与提交凭据，单次运行有效"
+            },
+            {
+              "name": "lease_generation",
+              "type": "integer",
+              "required": "是",
+              "constraint": "租约代次，递增"
+            },
+            {
+              "name": "attempt",
+              "type": "integer",
+              "required": "是",
+              "constraint": "尝试次数，递增"
+            },
+            {
+              "name": "expires_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "租约到期时间戳"
+            },
+            {
+              "name": "job_payload",
+              "type": "object",
+              "required": "是",
+              "constraint": "作业载荷，含 task_id、tool_id、tool_version、input_refs、output_scope"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/jobs/{id}/lease/renew",
+          "summary": "续租",
+          "key_params": "lease_token、lease_seconds",
+          "permission": "service",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "lease_token",
+              "type": "string",
+              "required": "是",
+              "constraint": "当前有效租约凭据"
+            },
+            {
+              "name": "lease_seconds",
+              "type": "integer",
+              "required": "否",
+              "constraint": "续租时长秒数"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "lease_generation",
+              "type": "integer",
+              "required": "是",
+              "constraint": "代次不变"
+            },
+            {
+              "name": "expires_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "续租后到期时间戳"
+            },
+            {
+              "name": "attempt",
+              "type": "integer",
+              "required": "是",
+              "constraint": "当前尝试次数"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/runs",
+          "summary": "提交运行结果",
+          "key_params": "task_id、attempt、tool_version、input_digests、exit_code、output_refs、logs_ref、validation_results",
+          "permission": "service",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "所属任务 id"
+            },
+            {
+              "name": "attempt",
+              "type": "integer",
+              "required": "是",
+              "constraint": "必须等于当前作业的 attempt"
+            },
+            {
+              "name": "tool_version",
+              "type": "string",
+              "required": "是",
+              "constraint": "工具版本，须与登记版本一致"
+            },
+            {
+              "name": "input_digests",
+              "type": "array",
+              "required": "是",
+              "constraint": "输入内容摘要，元素含 ref、sha256"
+            },
+            {
+              "name": "exit_code",
+              "type": "integer",
+              "required": "是",
+              "constraint": "进程退出码"
+            },
+            {
+              "name": "output_refs",
+              "type": "array",
+              "required": "是",
+              "constraint": "产出引用，元素含 type、ref、sha256、media_type"
+            },
+            {
+              "name": "logs_ref",
+              "type": "string",
+              "required": "是",
+              "constraint": "日志引用"
+            },
+            {
+              "name": "validation_results",
+              "type": "array",
+              "required": "是",
+              "constraint": "工具自校验结果，含 check、expected、actual、passed"
+            },
+            {
+              "name": "lease_token",
+              "type": "string",
+              "required": "是",
+              "constraint": "作业租约凭据"
+            },
+            {
+              "name": "repro_binding",
+              "type": "object",
+              "required": "否",
+              "constraint": "复现绑定，含 rng_algorithm、seed、image_digest、toolchain_lock_sha256、thread_count、float_mode"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "run_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 run_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "completed 或 failed"
+            },
+            {
+              "name": "evidence_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "自动登记的证据 id 列表"
+            },
+            {
+              "name": "artifact_version_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "自动登记的产物版本 id 列表"
+            },
+            {
+              "name": "received_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "提交接收时间戳"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/runs/{id}",
+          "summary": "运行详情",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "run_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "attempt",
+              "type": "integer",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "tool_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "tool_version",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "running、completed、failed、timeout 或 cancelled"
+            },
+            {
+              "name": "exit_code",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            },
+            {
+              "name": "input_digests",
+              "type": "array",
+              "required": "是",
+              "constraint": "输入摘要"
+            },
+            {
+              "name": "output_refs",
+              "type": "array",
+              "required": "是",
+              "constraint": "产出引用"
+            },
+            {
+              "name": "validation_results",
+              "type": "array",
+              "required": "是",
+              "constraint": "自校验结果"
+            },
+            {
+              "name": "repro_binding",
+              "type": "object",
+              "required": "否",
+              "constraint": "复现绑定要素"
+            },
+            {
+              "name": "started_at",
+              "type": "string",
+              "required": "否",
+              "constraint": "—"
+            },
+            {
+              "name": "ended_at",
+              "type": "string",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/runs/{id}/logs",
+          "summary": "运行日志",
+          "key_params": "tail、level",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "tail",
+              "type": "integer",
+              "required": "否",
+              "constraint": "返回末尾行数，缺省 200"
+            },
+            {
+              "name": "level",
+              "type": "string",
+              "required": "否",
+              "constraint": "日志级别过滤，取 debug、info、warn、error"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "lines",
+              "type": "array",
+              "required": "是",
+              "constraint": "日志行，元素含 ts、level、message"
+            },
+            {
+              "name": "truncated",
+              "type": "boolean",
+              "required": "是",
+              "constraint": "是否因 tail 截断"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/runs/{id}/evidence",
+          "summary": "运行关联证据",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "证据条目，含 evidence_id、kind、digest、source_ref、registered_at"
+            },
+            {
+              "name": "partial",
+              "type": "array",
+              "required": "否",
+              "constraint": "因超时回队而标记为部分可用、不可作为有效证据引用的产物"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tools",
+          "summary": "已注册工具与能力清单",
+          "key_params": "capability、availability",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "capability",
+              "type": "string",
+              "required": "否",
+              "constraint": "按能力过滤"
+            },
+            {
+              "name": "availability",
+              "type": "string",
+              "required": "否",
+              "constraint": "按接入状态过滤，取 available、pending、blocked"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "工具摘要，含 tool_id、name、version、capability、availability、gap_reason、discipline_code"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tools/{id}",
+          "summary": "工具规格详情",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "tool_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "version",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "capability",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "layer",
+              "type": "string",
+              "required": "是",
+              "constraint": "platform 或 discipline"
+            },
+            {
+              "name": "owner",
+              "type": "string",
+              "required": "是",
+              "constraint": "责任岗位"
+            },
+            {
+              "name": "discipline_code",
+              "type": "string",
+              "required": "否",
+              "constraint": "学科工具所属学科；平台层为 null"
+            },
+            {
+              "name": "availability",
+              "type": "string",
+              "required": "是",
+              "constraint": "available、pending 或 blocked"
+            },
+            {
+              "name": "gap_reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "pending 或 blocked 时的缺口说明"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/labs",
+          "summary": "实验室能力与接入状态",
+          "key_params": "status、discipline_code",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "status",
+              "type": "string",
+              "required": "否",
+              "constraint": "按接入状态过滤"
+            },
+            {
+              "name": "discipline_code",
+              "type": "string",
+              "required": "否",
+              "constraint": "按学科编号过滤"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "实验室能力，含 lab_id、discipline_code、capability、availability、gap_reason、tool_ids"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/labs/{id}",
+          "summary": "单个实验室能力详情与缺口说明",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "lab_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "discipline_code",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "capability",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "input_spec",
+              "type": "array",
+              "required": "是",
+              "constraint": "支持的输入及格式"
+            },
+            {
+              "name": "output_spec",
+              "type": "array",
+              "required": "是",
+              "constraint": "支持的输出及格式"
+            },
+            {
+              "name": "verification",
+              "type": "string",
+              "required": "是",
+              "constraint": "验证方式"
+            },
+            {
+              "name": "availability",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "gap_reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "缺口说明"
+            },
+            {
+              "name": "owner",
+              "type": "string",
+              "required": "是",
+              "constraint": "责任岗位"
+            },
+            {
+              "name": "tool_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "支撑工具及版本"
+            },
+            {
+              "name": "linked_tool_entries",
+              "type": "array",
+              "required": "是",
+              "constraint": "12 登记册中的工具条目位置"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/labs/{id}/activation",
+          "summary": "该能力的准入条件与最近验证记录",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "lab_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "activation_gate",
+              "type": "array",
+              "required": "是",
+              "constraint": "准入条件清单，含 check、description、satisfied"
+            },
+            {
+              "name": "latest_verification",
+              "type": "object",
+              "required": "否",
+              "constraint": "最近验证记录，含 sample_ref、verified_tool_version、verified_at、result"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/labs/{id}/activation/verify",
+          "summary": "执行准入验证并更新接入状态",
+          "key_params": "sample_ref",
+          "permission": "qa",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "sample_ref",
+              "type": "string",
+              "required": "是",
+              "constraint": "用于验证的样例产物引用"
+            },
+            {
+              "name": "observed_values",
+              "type": "object",
+              "required": "否",
+              "constraint": "实测值字典，键为检查项名"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "lab_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "availability",
+              "type": "string",
+              "required": "是",
+              "constraint": "验证后的接入状态"
+            },
+            {
+              "name": "gate_results",
+              "type": "array",
+              "required": "是",
+              "constraint": "逐项准入结果，含 check、passed、detail"
+            },
+            {
+              "name": "verified_tool_version",
+              "type": "string",
+              "required": "否",
+              "constraint": "通过验证的工具版本"
+            },
+            {
+              "name": "verified_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/artifacts",
+          "summary": "产物列表",
+          "key_params": "project_id、type、cursor",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "按项目过滤"
+            },
+            {
+              "name": "type",
+              "type": "string",
+              "required": "否",
+              "constraint": "按产物类型过滤"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "产物摘要，含 artifact_id、type、name、latest_version、created_at"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/artifacts/{id}",
+          "summary": "产物版本详情",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "artifact_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "type",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "versions",
+              "type": "array",
+              "required": "是",
+              "constraint": "版本列表，含 version_id、sha256、media_type、role、created_at、created_by"
+            },
+            {
+              "name": "latest_version_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/artifacts/{id}/download",
+          "summary": "发放短有效期下载凭据",
+          "key_params": "version_id",
+          "permission": "member",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "version_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "指定版本；缺省为最新版本"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "download_url",
+              "type": "string",
+              "required": "是",
+              "constraint": "短有效期下载凭据"
+            },
+            {
+              "name": "sha256",
+              "type": "string",
+              "required": "是",
+              "constraint": "产物内容摘要"
+            },
+            {
+              "name": "media_type",
+              "type": "string",
+              "required": "是",
+              "constraint": "内容类型"
+            },
+            {
+              "name": "expires_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "凭据到期时间戳"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "复核 会议与知识",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/tasks/{id}/reviews",
+          "summary": "登记复核结论",
+          "key_params": "results、decision、next_actions、artifact_versions",
+          "permission": "reviewer",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "results",
+              "type": "array",
+              "required": "是",
+              "constraint": "逐项结果，含 criterion_id、expected、actual、status、evidence_ids、reproduce_steps"
+            },
+            {
+              "name": "decision",
+              "type": "string",
+              "required": "是",
+              "constraint": "复核结论，取 accepted、rework、blocked"
+            },
+            {
+              "name": "next_actions",
+              "type": "array",
+              "required": "是",
+              "constraint": "后续动作，含 action、owner_id、due_at"
+            },
+            {
+              "name": "artifact_versions",
+              "type": "array",
+              "required": "是",
+              "constraint": "被复核的产物版本引用"
+            },
+            {
+              "name": "reviewer_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "复核人 agent_id；须通过独立性检查"
+            },
+            {
+              "name": "requirement_version",
+              "type": "string",
+              "required": "是",
+              "constraint": "复核所依据的冻结需求版本"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "review_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 rev_ 加短标识"
+            },
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "decision",
+              "type": "string",
+              "required": "是",
+              "constraint": "accepted、rework 或 blocked"
+            },
+            {
+              "name": "failed_criterion_ids",
+              "type": "array",
+              "required": "否",
+              "constraint": "未通过的验收项 id 列表"
+            },
+            {
+              "name": "task_status",
+              "type": "string",
+              "required": "是",
+              "constraint": "复核后任务状态"
+            },
+            {
+              "name": "recorded_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tasks/{id}/reviews",
+          "summary": "复核历史",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "复核记录，含 review_id、reviewer_id、decision、failed_criterion_ids、recorded_at、artifact_versions"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/reviews/{id}",
+          "summary": "复核详情",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "review_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "reviewer_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "decision",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "results",
+              "type": "array",
+              "required": "是",
+              "constraint": "逐项结果"
+            },
+            {
+              "name": "next_actions",
+              "type": "array",
+              "required": "是",
+              "constraint": "后续动作"
+            },
+            {
+              "name": "artifact_versions",
+              "type": "array",
+              "required": "是",
+              "constraint": "被复核产物版本"
+            },
+            {
+              "name": "requirement_version",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/threads",
+          "summary": "会话列表",
+          "key_params": "project_id、participant",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "按项目过滤"
+            },
+            {
+              "name": "participant",
+              "type": "string",
+              "required": "否",
+              "constraint": "按参与者 agent_id 过滤"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "会话摘要，含 thread_id、title、participants、last_activity_at"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/threads/{id}/messages",
+          "summary": "发送消息",
+          "key_params": "body、recipient_scope、attachments、task_id",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "body",
+              "type": "string",
+              "required": "是",
+              "constraint": "消息正文，1 至 20000 字符"
+            },
+            {
+              "name": "recipient_scope",
+              "type": "array",
+              "required": "是",
+              "constraint": "收件范围，含 agent_id 或 org_id"
+            },
+            {
+              "name": "attachments",
+              "type": "array",
+              "required": "否",
+              "constraint": "附件引用列表"
+            },
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "关联任务"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "message_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 msg_ 加短标识"
+            },
+            {
+              "name": "thread_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "version",
+              "type": "integer",
+              "required": "是",
+              "constraint": "消息版本号"
+            },
+            {
+              "name": "sent_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/meetings",
+          "summary": "发起异步会议",
+          "key_params": "agenda、participants、related_tasks",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "agenda",
+              "type": "array",
+              "required": "是",
+              "constraint": "议题列表，元素含 topic、related_task_ids"
+            },
+            {
+              "name": "participants",
+              "type": "array",
+              "required": "是",
+              "constraint": "参与者 agent_id 列表"
+            },
+            {
+              "name": "related_tasks",
+              "type": "array",
+              "required": "否",
+              "constraint": "关联任务 id 列表"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "meeting_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 mtg_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "scheduled 或 running"
+            },
+            {
+              "name": "round_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "已进行的轮次"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/meetings/{id}",
+          "summary": "会议详情与逐轮发言",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "meeting_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "agenda",
+              "type": "array",
+              "required": "是",
+              "constraint": "议题"
+            },
+            {
+              "name": "participants",
+              "type": "array",
+              "required": "是",
+              "constraint": "参与者"
+            },
+            {
+              "name": "rounds",
+              "type": "array",
+              "required": "是",
+              "constraint": "逐轮发言，含 round_index、statements"
+            },
+            {
+              "name": "decisions",
+              "type": "array",
+              "required": "是",
+              "constraint": "决议，含 decision_id、statement、objections"
+            },
+            {
+              "name": "action_items",
+              "type": "array",
+              "required": "是",
+              "constraint": "行动项，含 action_item_id、owner_id、due_at、status、idempotency_key"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/meetings/{id}/action-items/{aid}/confirm",
+          "summary": "确认行动项并派发任务",
+          "key_params": "idempotency_key、task_spec",
+          "permission": "participant",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "idempotency_key",
+              "type": "string",
+              "required": "是",
+              "constraint": "幂等键；同一键重复确认只创建一次任务"
+            },
+            {
+              "name": "task_spec",
+              "type": "object",
+              "required": "是",
+              "constraint": "待创建任务定义，含 key、title、owner_id、inputs、outputs、depends_on、criterion_ids"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "action_item_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "创建的重复任务 id"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "confirmed"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/sources",
+          "summary": "资料检索",
+          "key_params": "q、project_id、filters、mode",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "q",
+              "type": "string",
+              "required": "是",
+              "constraint": "检索关键词，1 至 512 字符"
+            },
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "限定项目范围"
+            },
+            {
+              "name": "filters",
+              "type": "object",
+              "required": "否",
+              "constraint": "结构化过滤，含 source_type、date_from、date_to、data_level"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "required": "否",
+              "constraint": "检索模式，取 keyword、vector、hybrid"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "资料条目，含 source_id、title、authors、url、version、fetched_at、content_hash、data_level"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/sources/{id}",
+          "summary": "资料详情与引用定位",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "source_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "title",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "authors",
+              "type": "array",
+              "required": "是",
+              "constraint": "作者或机构"
+            },
+            {
+              "name": "url",
+              "type": "string",
+              "required": "否",
+              "constraint": "来源地址"
+            },
+            {
+              "name": "version",
+              "type": "string",
+              "required": "否",
+              "constraint": "版本或抓取时间"
+            },
+            {
+              "name": "fetched_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "抓取时间"
+            },
+            {
+              "name": "content_hash",
+              "type": "string",
+              "required": "是",
+              "constraint": "内容哈希"
+            },
+            {
+              "name": "data_level",
+              "type": "string",
+              "required": "是",
+              "constraint": "public、internal、confidential 或 restricted"
+            },
+            {
+              "name": "claims",
+              "type": "array",
+              "required": "是",
+              "constraint": "该来源支持的主张，含 claim_id、statement、locator"
+            },
+            {
+              "name": "body",
+              "type": "string",
+              "required": "否",
+              "constraint": "正文；受权限与数据分级限制"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/agents/{id}/memory",
+          "summary": "该智能体可见的记忆条目",
+          "key_params": "scope、project_id",
+          "permission": "self_or_supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "scope",
+              "type": "string",
+              "required": "否",
+              "constraint": "记忆范围过滤，取 L0、L1、L2、L3"
+            },
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "限定项目范围"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "记忆条目摘要，含 entry_id、kind、scope、status、created_at、source_count"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/agents/{id}/timeline",
+          "summary": "模型调用、任务、会议、记忆变更摘要",
+          "key_params": "cursor、kind",
+          "permission": "self_or_supervisor",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "cursor",
+              "type": "string",
+              "required": "否",
+              "constraint": "分页游标"
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "required": "否",
+              "constraint": "过滤类型，取 model、task、meeting、memory"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "摘要条目，含 occurred_at、kind、entity_id、summary、actor_id"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "记忆",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/agents/{id}/memory",
+          "summary": "写入记忆条目",
+          "key_params": "kind、content_ref、source_refs、scope、sensitivity、access_level",
+          "permission": "self_or_supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "kind",
+              "type": "string",
+              "required": "是",
+              "constraint": "条目类型，取 fact、procedure、decision、observation、reference"
+            },
+            {
+              "name": "content_ref",
+              "type": "string",
+              "required": "是",
+              "constraint": "内容引用，指向对象存储中的版本化对象"
+            },
+            {
+              "name": "source_refs",
+              "type": "array",
+              "required": "是",
+              "constraint": "可核验来源列表，元素含 type、ref、locator；不得为空"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "required": "是",
+              "constraint": "记忆范围，取 L0、L1、L2、L3"
+            },
+            {
+              "name": "sensitivity",
+              "type": "string",
+              "required": "是",
+              "constraint": "数据分级，取 public、internal、confidential、restricted"
+            },
+            {
+              "name": "access_level",
+              "type": "string",
+              "required": "是",
+              "constraint": "访问级别，取 private、team、org"
+            },
+            {
+              "name": "kind_detail",
+              "type": "string",
+              "required": "否",
+              "constraint": "条目细分说明"
+            },
+            {
+              "name": "expires_at",
+              "type": "string",
+              "required": "否",
+              "constraint": "有效期；缺省按层默认"
+            },
+            {
+              "name": "validity",
+              "type": "object",
+              "required": "否",
+              "constraint": "有效期条件，含 from、to、conditions"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "entry_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 mem_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "active"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "初始为 1"
+            },
+            {
+              "name": "embedding_indexed",
+              "type": "boolean",
+              "required": "是",
+              "constraint": "是否已写入向量索引；索引为可选派生"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/agents/{id}/memory/search",
+          "summary": "召回记忆条目",
+          "key_params": "q、scope、kind、status、project_id、filters、limit",
+          "permission": "self_or_supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "q",
+              "type": "string",
+              "required": "是",
+              "constraint": "检索式，1 至 512 字符"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "required": "否",
+              "constraint": "记忆范围过滤"
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "required": "否",
+              "constraint": "条目类型过滤"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "否",
+              "constraint": "状态过滤，取 active、superseded、expired、retracted；缺省仅 active"
+            },
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "限定项目范围"
+            },
+            {
+              "name": "filters",
+              "type": "object",
+              "required": "否",
+              "constraint": "结构化过滤，含 source_ref、sensitivity、created_after、created_before"
+            },
+            {
+              "name": "limit",
+              "type": "integer",
+              "required": "否",
+              "constraint": "返回条数，默认 20，上限 100"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "命中条目，含 entry_id、kind、scope、status、score、snippet、source_refs、created_at"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "候选集总数"
+            },
+            {
+              "name": "truncated",
+              "type": "boolean",
+              "required": "是",
+              "constraint": "是否因 limit 截断"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/memory/{id}",
+          "summary": "记忆条目详情与来源",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "entry_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "agent_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "所属智能体"
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "content_ref",
+              "type": "string",
+              "required": "是",
+              "constraint": "内容引用"
+            },
+            {
+              "name": "source_refs",
+              "type": "array",
+              "required": "是",
+              "constraint": "来源引用列表"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "active、superseded、expired 或 retracted"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "validity",
+              "type": "object",
+              "required": "否",
+              "constraint": "有效期"
+            },
+            {
+              "name": "access_level",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "sensitivity",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "supersedes",
+              "type": "string",
+              "required": "否",
+              "constraint": "被本条目取代的条目 id"
+            },
+            {
+              "name": "superseded_by",
+              "type": "string",
+              "required": "否",
+              "constraint": "取代本条目的条目 id"
+            },
+            {
+              "name": "created_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "created_by",
+              "type": "string",
+              "required": "是",
+              "constraint": "含类型前缀的 actor_id"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/memory/{id}/correct",
+          "summary": "人工纠正并生成新版本",
+          "key_params": "content_ref、source_refs、reason",
+          "permission": "self_or_supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "content_ref",
+              "type": "string",
+              "required": "是",
+              "constraint": "纠正后的内容引用"
+            },
+            {
+              "name": "source_refs",
+              "type": "array",
+              "required": "是",
+              "constraint": "纠正依据的来源列表；不得为空"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "是",
+              "constraint": "纠正理由，1 至 2000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "entry_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "新条目 id"
+            },
+            {
+              "name": "superseded_entry_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "被取代的旧条目 id"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "新条目版本号"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "active"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/memory/{id}/retract",
+          "summary": "撤回并标记失效",
+          "key_params": "reason",
+          "permission": "self_or_supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "是",
+              "constraint": "撤回理由，1 至 2000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "entry_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "retracted"
+            },
+            {
+              "name": "retracted_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/knowledge/sources",
+          "summary": "共享知识库检索",
+          "key_params": "q、project_id、source_ref、filters、mode",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "q",
+              "type": "string",
+              "required": "是",
+              "constraint": "检索式，1 至 512 字符"
+            },
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "限定项目范围"
+            },
+            {
+              "name": "source_ref",
+              "type": "string",
+              "required": "否",
+              "constraint": "按来源引用精确过滤"
+            },
+            {
+              "name": "filters",
+              "type": "object",
+              "required": "否",
+              "constraint": "结构化过滤，含 source_type、data_level、confidence"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "required": "否",
+              "constraint": "检索模式，取 keyword、vector、hybrid"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "共享知识条目，含 entry_id、claim、source_refs、confidence、data_level、updated_at"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "交付 签收与审计",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/releases",
+          "summary": "创建发布候选并冻结版本",
+          "key_params": "requirement_version、items、target_os",
+          "permission": "qa",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "requirement_version",
+              "type": "string",
+              "required": "是",
+              "constraint": "冻结需求版本 id"
+            },
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "交付项，含 artifact_version_id、role、media_type"
+            },
+            {
+              "name": "target_os",
+              "type": "string",
+              "required": "是",
+              "constraint": "目标操作系统及版本"
+            },
+            {
+              "name": "delivery_format",
+              "type": "array",
+              "required": "是",
+              "constraint": "打包格式，元素取 zip"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "release_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 rel_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "frozen"
+            },
+            {
+              "name": "zip_sha256",
+              "type": "string",
+              "required": "是",
+              "constraint": "交付包整体哈希"
+            },
+            {
+              "name": "item_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "交付项数"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/releases/{id}",
+          "summary": "发布详情与清单",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "release_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "frozen、release.ready、signed 或 rejected"
+            },
+            {
+              "name": "requirement_version",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "交付项清单"
+            },
+            {
+              "name": "zip_sha256",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "target_os",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "verification",
+              "type": "object",
+              "required": "否",
+              "constraint": "成品包复验记录"
+            },
+            {
+              "name": "signoff",
+              "type": "object",
+              "required": "否",
+              "constraint": "签收记录，含 decision、reason、signed_at"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/releases/{id}/bundle",
+          "summary": "获取交付包",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "download_url",
+              "type": "string",
+              "required": "是",
+              "constraint": "短有效期下载凭据"
+            },
+            {
+              "name": "zip_sha256",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "manifest",
+              "type": "object",
+              "required": "是",
+              "constraint": "manifest 内容，含 release_id、entries、image_digest、toolchain_lock_sha256、rng_algorithm、thread_count、float_mode"
+            },
+            {
+              "name": "expires_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/releases/{id}/verify",
+          "summary": "登记成品包复验结果",
+          "key_params": "zip_sha256、target_environment、results",
+          "permission": "qa",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "zip_sha256",
+              "type": "string",
+              "required": "是",
+              "constraint": "复验包哈希，须与冻结值一致"
+            },
+            {
+              "name": "target_environment",
+              "type": "string",
+              "required": "是",
+              "constraint": "复验环境描述"
+            },
+            {
+              "name": "results",
+              "type": "array",
+              "required": "是",
+              "constraint": "逐项结果，含 criterion_id、expected、actual、status、evidence_ids"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "release_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "verified",
+              "type": "boolean",
+              "required": "是",
+              "constraint": "全部强制验收项是否通过"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "release.ready 或 draft"
+            },
+            {
+              "name": "failed_criterion_ids",
+              "type": "array",
+              "required": "否",
+              "constraint": "未通过的强制验收项"
+            },
+            {
+              "name": "verified_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/releases/{id}/signoff",
+          "summary": "CEO 签收冻结版本",
+          "key_params": "decision、reason",
+          "permission": "ceo",
+          "source": "02 已有",
+          "request_fields": [
+            {
+              "name": "decision",
+              "type": "string",
+              "required": "是",
+              "constraint": "签收结论，取 accepted 或 rejected"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "是",
+              "constraint": "理由，1 至 2000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "release_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "signoff_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 sign_ 加短标识"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "signed 或 rejected"
+            },
+            {
+              "name": "signed_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/audit",
+          "summary": "审计查询与导出",
+          "key_params": "project_id、actor_id、artifact_id、from、to、format",
+          "permission": "auditor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "按项目过滤"
+            },
+            {
+              "name": "actor_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "按操作者过滤"
+            },
+            {
+              "name": "artifact_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "按产物过滤"
+            },
+            {
+              "name": "from",
+              "type": "string",
+              "required": "否",
+              "constraint": "起始时间 ISO 8601"
+            },
+            {
+              "name": "to",
+              "type": "string",
+              "required": "否",
+              "constraint": "结束时间 ISO 8601"
+            },
+            {
+              "name": "format",
+              "type": "string",
+              "required": "否",
+              "constraint": "输出格式，取 json、csv；缺省 json"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "审计条目，含 audit_id、actor_id、actor_type、action、before、after、entity_id、correlation_id、occurred_at"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            },
+            {
+              "name": "export_url",
+              "type": "string",
+              "required": "否",
+              "constraint": "导出文件短有效期链接；format 非 json 时提供"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/agents",
+          "summary": "人员与岗位列表",
+          "key_params": "org_id、role",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "org_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "按组织过滤"
+            },
+            {
+              "name": "role",
+              "type": "string",
+              "required": "否",
+              "constraint": "按岗位过滤"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "人员与岗位，含 agent_id、display_name、role、department、manager_id、availability、model_profile_id"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/agents/{id}",
+          "summary": "身份、岗位、上级、模型配置摘要",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "agent_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "含 agent: 前缀的完整标识或裸标识"
+            },
+            {
+              "name": "display_name",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "role",
+              "type": "string",
+              "required": "是",
+              "constraint": "岗位"
+            },
+            {
+              "name": "department",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "manager_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "上级；无上级为 null"
+            },
+            {
+              "name": "model_profile",
+              "type": "object",
+              "required": "否",
+              "constraint": "模型配置摘要，含 model_profile_id、model_id、endpoint_ref、degraded"
+            },
+            {
+              "name": "availability",
+              "type": "string",
+              "required": "是",
+              "constraint": "available、busy、paused 或 offline"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "调度与工具",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/scheduler/queue",
+          "summary": "调度队列视图",
+          "key_params": "project_id、state、reason、limit",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "限定项目范围"
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "required": "否",
+              "constraint": "队列状态过滤，取 waiting、dispatched、blocked、leased"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "按阻塞原因过滤，取具名错误码"
+            },
+            {
+              "name": "limit",
+              "type": "integer",
+              "required": "否",
+              "constraint": "返回条数，默认 100，上限 500"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "required": "是",
+              "constraint": "队列条目，含 task_id、key、state、waiting_since、owner_id、blocked_reason、candidate_count、blocked_scope"
+            },
+            {
+              "name": "load",
+              "type": "array",
+              "required": "是",
+              "constraint": "负载分布，含 agent_id、current_load、max_concurrency、utilization"
+            },
+            {
+              "name": "total",
+              "type": "integer",
+              "required": "否",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/tasks/{id}/dispatch",
+          "summary": "人工改派",
+          "key_params": "agent_id、expected_revision、reason",
+          "permission": "supervisor",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "agent_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "目标智能体 id"
+            },
+            {
+              "name": "expected_revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "乐观并发校验"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "是",
+              "constraint": "改派理由，1 至 2000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "task_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "owner_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "改派后的负责人"
+            },
+            {
+              "name": "revision",
+              "type": "integer",
+              "required": "是",
+              "constraint": "递增后版本号"
+            },
+            {
+              "name": "dispatch_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "派发决策记录 id"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/agents/{id}/profile",
+          "summary": "岗位能力画像",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "agent_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "role",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "department",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "manager_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "上级，用于独立性检查"
+            },
+            {
+              "name": "capabilities",
+              "type": "array",
+              "required": "是",
+              "constraint": "能力标签集合"
+            },
+            {
+              "name": "tools",
+              "type": "array",
+              "required": "是",
+              "constraint": "可用工具及版本约束"
+            },
+            {
+              "name": "model_profile_id",
+              "type": "string",
+              "required": "否",
+              "constraint": "模型配置；为空表示不可派发"
+            },
+            {
+              "name": "max_data_level",
+              "type": "string",
+              "required": "是",
+              "constraint": "可接触的最高数据等级"
+            },
+            {
+              "name": "project_ids",
+              "type": "array",
+              "required": "是",
+              "constraint": "可见项目集合"
+            },
+            {
+              "name": "availability",
+              "type": "string",
+              "required": "是",
+              "constraint": "available、busy、paused 或 offline"
+            },
+            {
+              "name": "max_concurrency",
+              "type": "integer",
+              "required": "是",
+              "constraint": "并发上限"
+            },
+            {
+              "name": "current_load",
+              "type": "integer",
+              "required": "是",
+              "constraint": "当前在途任务数"
+            },
+            {
+              "name": "stats",
+              "type": "object",
+              "required": "否",
+              "constraint": "近期成功率、平均耗时、返工次数；仅用于打分，不进入人员档案展示"
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/v1/tools/{id}/spec",
+          "summary": "工具规格完整字段",
+          "key_params": "—",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [],
+          "response_fields": [
+            {
+              "name": "tool_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "version",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "capability",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "layer",
+              "type": "string",
+              "required": "是",
+              "constraint": "platform 或 discipline"
+            },
+            {
+              "name": "owner",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "discipline_code",
+              "type": "string",
+              "required": "否",
+              "constraint": "学科工具所属学科"
+            },
+            {
+              "name": "input_schema",
+              "type": "object",
+              "required": "是",
+              "constraint": "输入字段定义，元素含 field、type、required、constraint"
+            },
+            {
+              "name": "output_schema",
+              "type": "object",
+              "required": "是",
+              "constraint": "输出字段定义"
+            },
+            {
+              "name": "artifact_types",
+              "type": "array",
+              "required": "是",
+              "constraint": "可产生产物类型"
+            },
+            {
+              "name": "resource_limits",
+              "type": "object",
+              "required": "是",
+              "constraint": "含 cpu、memory_mb、timeout_seconds"
+            },
+            {
+              "name": "network_policy",
+              "type": "string",
+              "required": "是",
+              "constraint": "网络策略描述"
+            },
+            {
+              "name": "validation_rules",
+              "type": "array",
+              "required": "是",
+              "constraint": "工具自校验规则"
+            },
+            {
+              "name": "reproducibility_binding",
+              "type": "object",
+              "required": "是",
+              "constraint": "含 rng_algorithm、seed、image_digest、toolchain_lock_sha256、thread_count、float_mode"
+            },
+            {
+              "name": "verification",
+              "type": "string",
+              "required": "是",
+              "constraint": "L1、L2、L3 或组合"
+            },
+            {
+              "name": "availability",
+              "type": "string",
+              "required": "是",
+              "constraint": "available、pending 或 blocked"
+            },
+            {
+              "name": "gap_reason",
+              "type": "string",
+              "required": "否",
+              "constraint": "pending 或 blocked 时的缺口说明"
+            },
+            {
+              "name": "activation_gate",
+              "type": "array",
+              "required": "是",
+              "constraint": "开放调度的准入条件"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "type": "project.created",
+      "trigger": "项目建立",
+      "payload": [
+        "project_id",
+        "name",
+        "domain",
+        "budget"
+      ]
+    },
+    {
+      "type": "project.status_changed",
+      "trigger": "项目状态迁移",
+      "payload": [
+        "from",
+        "to",
+        "reason",
+        "actor_id"
+      ]
+    },
+    {
+      "type": "project.paused",
+      "trigger": "项目暂停",
+      "payload": [
+        "reason",
+        "scope",
+        "resume_condition"
+      ]
+    },
+    {
+      "type": "project.budget_exceeded",
+      "trigger": "预算超限",
+      "payload": [
+        "limit",
+        "spent",
+        "projected",
+        "suspended_jobs"
+      ]
+    },
+    {
+      "type": "direction.submitted",
+      "trigger": "CEO 提交指令",
+      "payload": [
+        "direction_id",
+        "instruction_digest",
+        "attachment_ids"
+      ]
+    },
+    {
+      "type": "direction.analyzed",
+      "trigger": "意图分析完成",
+      "payload": [
+        "requirement_version_id",
+        "confidence_by_dimension",
+        "assumptions",
+        "clarifications"
+      ]
+    },
+    {
+      "type": "direction.clarification_requested",
+      "trigger": "生成待澄清问题",
+      "payload": [
+        "questions",
+        "blocking_criterion_ids"
+      ]
+    },
+    {
+      "type": "direction.clarification_answered",
+      "trigger": "CEO 答复",
+      "payload": [
+        "question_id",
+        "answer"
+      ]
+    },
+    {
+      "type": "requirement.frozen",
+      "trigger": "需求版本冻结",
+      "payload": [
+        "requirement_version_id",
+        "criterion_ids",
+        "base_version"
+      ]
+    },
+    {
+      "type": "requirement.change_requested",
+      "trigger": "申请变更验收条件",
+      "payload": [
+        "approval_id",
+        "affected_criterion_ids",
+        "change_summary"
+      ]
+    },
+    {
+      "type": "task.created",
+      "trigger": "任务建立",
+      "payload": [
+        "task_id",
+        "parent_id",
+        "owner_id",
+        "criterion_ids",
+        "depends_on"
+      ]
+    },
+    {
+      "type": "task.transitioned",
+      "trigger": "任务状态迁移",
+      "payload": [
+        "task_id",
+        "from",
+        "to",
+        "reason",
+        "revision"
+      ]
+    },
+    {
+      "type": "task.blocked",
+      "trigger": "任务阻塞",
+      "payload": [
+        "task_id",
+        "reason",
+        "blocking_task_ids",
+        "owner_id",
+        "escalation_level"
+      ]
+    },
+    {
+      "type": "task.assigned",
+      "trigger": "责任人变更",
+      "payload": [
+        "task_id",
+        "from_owner",
+        "to_owner"
+      ]
+    },
+    {
+      "type": "task.review_requested",
+      "trigger": "提交复核",
+      "payload": [
+        "task_id",
+        "review_id",
+        "criterion_ids",
+        "artifact_ids"
+      ]
+    },
+    {
+      "type": "task.review_failed",
+      "trigger": "复核不通过",
+      "payload": [
+        "task_id",
+        "review_id",
+        "failed_criterion_ids",
+        "owner_id",
+        "retest_scope"
+      ]
+    },
+    {
+      "type": "task.accepted",
+      "trigger": "复核通过",
+      "payload": [
+        "task_id",
+        "review_id",
+        "requirement_version_id"
+      ]
+    },
+    {
+      "type": "run.started",
+      "trigger": "运行开始",
+      "payload": [
+        "run_id",
+        "task_id",
+        "attempt",
+        "tool_version",
+        "runtime_digest"
+      ]
+    },
+    {
+      "type": "run.completed",
+      "trigger": "运行结束",
+      "payload": [
+        "run_id",
+        "exit_code",
+        "duration_ms",
+        "output_ids"
+      ]
+    },
+    {
+      "type": "run.failed",
+      "trigger": "运行失败",
+      "payload": [
+        "run_id",
+        "exit_code",
+        "failure_reason",
+        "retryable",
+        "attempt"
+      ]
+    },
+    {
+      "type": "run.timeout",
+      "trigger": "运行超时",
+      "payload": [
+        "run_id",
+        "limit",
+        "elapsed"
+      ]
+    },
+    {
+      "type": "run.cancelled",
+      "trigger": "运行被取消",
+      "payload": [
+        "run_id",
+        "cancelled_by",
+        "partial_outputs"
+      ]
+    },
+    {
+      "type": "evidence.recorded",
+      "trigger": "证据登记",
+      "payload": [
+        "evidence_id",
+        "run_id",
+        "kind",
+        "digest",
+        "source_ref"
+      ]
+    },
+    {
+      "type": "artifact.versioned",
+      "trigger": "产物版本产生",
+      "payload": [
+        "artifact_id",
+        "version_id",
+        "sha256",
+        "media_type",
+        "role"
+      ]
+    },
+    {
+      "type": "meeting.started",
+      "trigger": "会议开始",
+      "payload": [
+        "meeting_id",
+        "agenda",
+        "participants"
+      ]
+    },
+    {
+      "type": "meeting.round_completed",
+      "trigger": "一轮发言结束",
+      "payload": [
+        "meeting_id",
+        "round_index",
+        "statements"
+      ]
+    },
+    {
+      "type": "meeting.decision_recorded",
+      "trigger": "决议记录",
+      "payload": [
+        "meeting_id",
+        "decision_id",
+        "statement",
+        "objections"
+      ]
+    },
+    {
+      "type": "meeting.action_item_confirmed",
+      "trigger": "行动项确认并派发",
+      "payload": [
+        "action_item_id",
+        "task_id",
+        "idempotency_key"
+      ]
+    },
+    {
+      "type": "agent.model_invoked",
+      "trigger": "模型调用完成",
+      "payload": [
+        "agent_id",
+        "model_profile_id",
+        "model_id",
+        "tokens",
+        "duration_ms",
+        "schema_valid"
+      ]
+    },
+    {
+      "type": "agent.model_degraded",
+      "trigger": "模型降级路由",
+      "payload": [
+        "agent_id",
+        "from_model",
+        "to_model",
+        "reason",
+        "data_policy_check"
+      ]
+    },
+    {
+      "type": "agent.memory_written",
+      "trigger": "记忆写入",
+      "payload": [
+        "agent_id",
+        "scope",
+        "source_refs",
+        "entry_id"
+      ]
+    },
+    {
+      "type": "agent.memory_recalled",
+      "trigger": "记忆召回",
+      "payload": [
+        "agent_id",
+        "entry_ids",
+        "query_digest",
+        "scope"
+      ]
+    },
+    {
+      "type": "agent.memory_corrected",
+      "trigger": "记忆人工纠正",
+      "payload": [
+        "entry_id",
+        "from_revision",
+        "to_revision",
+        "reason"
+      ]
+    },
+    {
+      "type": "agent.memory_retracted",
+      "trigger": "记忆撤回失效",
+      "payload": [
+        "entry_id",
+        "reason",
+        "superseded_by"
+      ]
+    },
+    {
+      "type": "scheduler.task_dispatched",
+      "trigger": "任务派发落位",
+      "payload": [
+        "task_id",
+        "agent_id",
+        "candidate_count",
+        "score"
+      ]
+    },
+    {
+      "type": "scheduler.dispatch_blocked",
+      "trigger": "派发被阻塞",
+      "payload": [
+        "task_id",
+        "reason_code",
+        "rejected_candidate_count"
+      ]
+    },
+    {
+      "type": "scheduler.capability_matched",
+      "trigger": "能力匹配完成",
+      "payload": [
+        "task_id",
+        "required_capabilities",
+        "matched_capabilities"
+      ]
+    },
+    {
+      "type": "scheduler.agent_overloaded",
+      "trigger": "智能体负载超限",
+      "payload": [
+        "agent_id",
+        "current_load",
+        "max_concurrency"
+      ]
+    },
+    {
+      "type": "tool.spec_updated",
+      "trigger": "工具规格变更",
+      "payload": [
+        "tool_id",
+        "from_version",
+        "to_version",
+        "availability"
+      ]
+    },
+    {
+      "type": "release.candidate_created",
+      "trigger": "发布候选冻结",
+      "payload": [
+        "release_id",
+        "requirement_version_id",
+        "zip_sha256",
+        "item_count"
+      ]
+    },
+    {
+      "type": "release.verification_recorded",
+      "trigger": "成品包复验记录",
+      "payload": [
+        "release_id",
+        "zip_sha256",
+        "target_environment",
+        "passed"
+      ]
+    },
+    {
+      "type": "release.ready",
+      "trigger": "待签收",
+      "payload": [
+        "release_id",
+        "zip_sha256",
+        "criterion_results"
+      ]
+    },
+    {
+      "type": "release.signed_off",
+      "trigger": "CEO 签收",
+      "payload": [
+        "release_id",
+        "signoff_id",
+        "decision",
+        "reason"
+      ]
+    },
+    {
+      "type": "release.rejected",
+      "trigger": "CEO 退回",
+      "payload": [
+        "release_id",
+        "decision",
+        "reason",
+        "required_changes"
+      ]
+    },
+    {
+      "type": "tool.availability_changed",
+      "trigger": "工具或实验室接入状态变化",
+      "payload": [
+        "tool_id",
+        "lab_id",
+        "from",
+        "to",
+        "gap_reason"
+      ]
+    },
+    {
+      "type": "lab.registered",
+      "trigger": "学科能力登记",
+      "payload": [
+        "lab_id",
+        "discipline_code",
+        "capability",
+        "availability",
+        "gap_reason"
+      ]
+    },
+    {
+      "type": "lab.activation_verified",
+      "trigger": "能力准入验证通过",
+      "payload": [
+        "lab_id",
+        "sample_ref",
+        "verified_tool_version"
+      ]
+    },
+    {
+      "type": "integrity.violation_detected",
+      "trigger": "研究诚信控制命中",
+      "payload": [
+        "rule",
+        "subject_id",
+        "object_id",
+        "action"
+      ]
+    },
+    {
+      "type": "policy.access_revoked",
+      "trigger": "权限撤销",
+      "payload": [
+        "subject_id",
+        "scope",
+        "effective_at"
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": "MODEL_NOT_CONFIGURED",
+      "http": 409,
+      "meaning": "该岗位无可用模型配置",
+      "retryable": "否",
+      "ui_action": "提示管理员配置模型，升级给主管"
+    },
+    {
+      "code": "MODEL_POLICY_DENIED",
+      "http": 403,
+      "meaning": "模型端点不接收该数据等级",
+      "retryable": "否",
+      "ui_action": "升级给平台管理员"
+    },
+    {
+      "code": "MODEL_RATE_LIMITED",
+      "http": 429,
+      "meaning": "外部模型限流",
+      "retryable": "是",
+      "ui_action": "按退避自动重试"
+    },
+    {
+      "code": "MODEL_SCHEMA_INVALID",
+      "http": 422,
+      "meaning": "模型输出不符合 schema，修复次数已用尽",
+      "retryable": "否",
+      "ui_action": "升级给主管"
+    },
+    {
+      "code": "MODEL_TIMEOUT",
+      "http": 504,
+      "meaning": "模型调用超时",
+      "retryable": "是",
+      "ui_action": "重试，超过上限后升级"
+    },
+    {
+      "code": "TOOL_TIMEOUT",
+      "http": 504,
+      "meaning": "工具执行超时",
+      "retryable": "是",
+      "ui_action": "重试，超过上限后升级"
+    },
+    {
+      "code": "TOOL_FAILED",
+      "http": 200,
+      "meaning": "工具以非零退出码结束，body 记录退出原因",
+      "retryable": "视情况",
+      "ui_action": "任务进入返工"
+    },
+    {
+      "code": "TOOL_NOT_REGISTERED",
+      "http": 400,
+      "meaning": "工具未注册或未接入",
+      "retryable": "否",
+      "ui_action": "在地图标记待接入"
+    },
+    {
+      "code": "TOOL_INPUT_INVALID",
+      "http": 422,
+      "meaning": "工具输入不符合 schema",
+      "retryable": "否",
+      "ui_action": "退回执行者修正"
+    },
+    {
+      "code": "TOOL_PERMISSION_DENIED",
+      "http": 403,
+      "meaning": "工具无权访问指定输入或路径",
+      "retryable": "否",
+      "ui_action": "升级给平台管理员"
+    },
+    {
+      "code": "ARTIFACT_MISSING",
+      "http": 404,
+      "meaning": "产物或版本不存在或不可见",
+      "retryable": "否",
+      "ui_action": "刷新清单"
+    },
+    {
+      "code": "ARTIFACT_HASH_MISMATCH",
+      "http": 422,
+      "meaning": "产物哈希与登记值不符",
+      "retryable": "否",
+      "ui_action": "标记交付包失效，重新生成"
+    },
+    {
+      "code": "REVIEW_REQUIRED",
+      "http": 409,
+      "meaning": "该操作需要先通过复核",
+      "retryable": "否",
+      "ui_action": "跳转复核面板"
+    },
+    {
+      "code": "REVIEW_SELF_CONFLICT",
+      "http": 403,
+      "meaning": "复核人不得复核自己提交的产物",
+      "retryable": "否",
+      "ui_action": "重新指派复核人"
+    },
+    {
+      "code": "REVISION_CONFLICT",
+      "http": 409,
+      "meaning": "expected_revision 与当前值不符",
+      "retryable": "否",
+      "ui_action": "重读最新版本"
+    },
+    {
+      "code": "IDEMPOTENCY_KEY_REUSED",
+      "http": 422,
+      "meaning": "同一幂等键配不同请求体",
+      "retryable": "否",
+      "ui_action": "更换幂等键"
+    },
+    {
+      "code": "CURSOR_EXPIRED",
+      "http": 409,
+      "meaning": "事件或分页游标已失效",
+      "retryable": "是",
+      "ui_action": "重新拉取快照"
+    },
+    {
+      "code": "DEPENDENCY_NOT_MET",
+      "http": 409,
+      "meaning": "前置任务未通过",
+      "retryable": "是",
+      "ui_action": "等待或跳转阻塞源"
+    },
+    {
+      "code": "DEPENDENCY_CYCLE",
+      "http": 422,
+      "meaning": "依赖关系形成环",
+      "retryable": "否",
+      "ui_action": "修正依赖"
+    },
+    {
+      "code": "PERMISSION_DENIED",
+      "http": 403,
+      "meaning": "主体无权访问该资源或动作",
+      "retryable": "否",
+      "ui_action": "升级或提示"
+    },
+    {
+      "code": "DATA_POLICY_DENIED",
+      "http": 403,
+      "meaning": "资料等级不允许发送到目标端点",
+      "retryable": "否",
+      "ui_action": "更换端点或降级数据等级"
+    },
+    {
+      "code": "BUDGET_EXCEEDED",
+      "http": 402,
+      "meaning": "项目预算已用尽或预测将超限",
+      "retryable": "否",
+      "ui_action": "请求 CEO 追加预算"
+    },
+    {
+      "code": "RATE_LIMITED",
+      "http": 429,
+      "meaning": "接口调用频率超限",
+      "retryable": "是",
+      "ui_action": "退避重试"
+    },
+    {
+      "code": "VALIDATION_FAILED",
+      "http": 422,
+      "meaning": "请求体字段校验失败",
+      "retryable": "否",
+      "ui_action": "定位到字段"
+    },
+    {
+      "code": "NOT_FOUND",
+      "http": 404,
+      "meaning": "资源不存在或对当前主体不可见",
+      "retryable": "否",
+      "ui_action": "返回列表"
+    },
+    {
+      "code": "CONFLICT",
+      "http": 409,
+      "meaning": "通用状态冲突",
+      "retryable": "视情况",
+      "ui_action": "重读后重试"
+    },
+    {
+      "code": "INTERNAL_ERROR",
+      "http": 500,
+      "meaning": "未归类内部错误",
+      "retryable": "是",
+      "ui_action": "展示 correlation_id"
+    },
+    {
+      "code": "LAB_NOT_AVAILABLE",
+      "http": 409,
+      "meaning": "该实验室能力尚未接入或处于阻塞状态",
+      "retryable": "否",
+      "ui_action": "在地图标记待接入并显示缺口"
+    },
+    {
+      "code": "INTEGRITY_VIOLATION",
+      "http": 403,
+      "meaning": "违反研究诚信控制",
+      "retryable": "否",
+      "ui_action": "记录并拒绝，提示改派复核人"
+    },
+    {
+      "code": "MEMORY_SCOPE_DENIED",
+      "http": 403,
+      "meaning": "越出该主体的记忆可见范围",
+      "retryable": "否",
+      "ui_action": "缩小召回范围"
+    },
+    {
+      "code": "MEMORY_SOURCE_REQUIRED",
+      "http": 422,
+      "meaning": "写入记忆缺少可核验来源",
+      "retryable": "否",
+      "ui_action": "补充 source_refs 后重写"
+    },
+    {
+      "code": "MEMORY_CONFLICT",
+      "http": 409,
+      "meaning": "存在未处理的冲突记忆条目",
+      "retryable": "否",
+      "ui_action": "先处理冲突再写入"
+    },
+    {
+      "code": "NO_CAPABLE_AGENT",
+      "http": 409,
+      "meaning": "无匹配能力的可用岗位智能体",
+      "retryable": "否",
+      "ui_action": "阻塞任务，补充能力岗位或调整任务拆解"
+    },
+    {
+      "code": "DISPATCH_REJECTED",
+      "http": 409,
+      "meaning": "独立性约束拒绝指派",
+      "retryable": "否",
+      "ui_action": "扩大候选池或人工改派"
+    },
+    {
+      "code": "TOOL_VERSION_STALE",
+      "http": 409,
+      "meaning": "工具版本与运行记录不匹配",
+      "retryable": "否",
+      "ui_action": "按登记版本重跑并重验"
+    }
+  ]
+}

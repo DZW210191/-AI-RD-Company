@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.venv/
+venv/
+
+# 运行期
+var/
+*.db
+*.sqlite3
+
+# 环境
+.env
+.env.*
+!.env.example
+
+# 前端
+node_modules/
+dist/
+build/
+.next/
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store

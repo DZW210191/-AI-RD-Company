@@ -1,0 +1,5904 @@
+openapi: 3.1.0
+info:
+  title: AI-RD-Company Platform API
+  version: 1.0.0
+  description: 由 AI-RD-Company-Development-Kit/06-api-and-event-contract.docx 自动生成，勿手工编辑。
+servers:
+- url: /api
+tags:
+- name: 项目与指令
+- name: 需求 任务与验收
+- name: 运行 证据与产物
+- name: 复核 会议与知识
+- name: 记忆
+- name: 交付 签收与审计
+- name: 调度与工具
+paths:
+  /v1/projects:
+    post:
+      operationId: v1_projects_post
+      summary: 创建项目
+      tags:
+      - 项目与指令
+      x-permission: ceo
+      x-source: 本文件新增
+      x-key-params: name、domain、target_os、budget、deadline
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 p_ 加短标识，全局唯一
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: planning
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 乐观并发版本，初始为 1
+                  created_at:
+                    type: string
+                    x-doc-type: string
+                    description: ISO 8601 时间戳
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  x-doc-type: string
+                  description: 1 至 120 字符
+                domain:
+                  type: string
+                  x-doc-type: string
+                  description: 学科域，取 09 登记的十学科之一或跨学科
+                target_os:
+                  type: string
+                  x-doc-type: string
+                  description: 目标操作系统及版本
+                budget:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 含 amount 数值与 currency 枚举 USD 或 CNY
+                deadline:
+                  type: string
+                  x-doc-type: string
+                  description: ISO 8601 日期；缺省表示无截止
+                acceptance:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 初始验收项草案，元素含 criterion_key 与 expected
+              required:
+              - name
+              - domain
+              - target_os
+              - budget
+    get:
+      operationId: v1_projects_get
+      summary: 项目列表，支持筛选与分页
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: status、owner_org、cursor、limit
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 项目摘要列表，元素含 project_id、name、status、budget_used、task_count
+                  total:
+                    type: integer
+                    x-doc-type: integer
+                    description: 筛选后总数
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  x-doc-type: string
+                  description: 按项目状态过滤，多值逗号分隔
+                owner_org:
+                  type: string
+                  x-doc-type: string
+                  description: 按所属组织过滤
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标，来自上次响应 meta.next_cursor
+                limit:
+                  type: integer
+                  x-doc-type: integer
+                  description: 每页条数，默认 50，上限 200
+  /v1/projects/{id}:
+    get:
+      operationId: v1_projects_id_get
+      summary: 项目详情
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project_id:
+                    type: string
+                    x-doc-type: string
+                  name:
+                    type: string
+                    x-doc-type: string
+                  domain:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: 当前项目状态，取自项目状态机
+                  target_os:
+                    type: string
+                    x-doc-type: string
+                  budget:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 含 amount、spent、projected、currency
+                  deadline:
+                    type: string
+                    x-doc-type: string
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 乐观并发版本
+                  settings:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 项目配置，含并发上限、租约时长、权重、保留策略
+                  created_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+    patch:
+      operationId: v1_projects_id_patch
+      summary: 更新项目元数据与预算
+      tags:
+      - 项目与指令
+      x-permission: ceo
+      x-source: 本文件新增
+      x-key-params: expected_revision
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project_id:
+                    type: string
+                    x-doc-type: string
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 递增后的版本号
+                  updated_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_revision:
+                  type: integer
+                  x-doc-type: integer
+                  description: 必须等于当前 revision，否则返回 409 REVISION_CONFLICT
+                name:
+                  type: string
+                  x-doc-type: string
+                  description: 至少提供一项可改字段
+                budget:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 含 amount 与 currency；追加预算需单独权限
+                deadline:
+                  type: string
+                  x-doc-type: string
+                  description: ISO 8601 日期
+                settings:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 项目配置覆盖项，含并发上限、租约时长、权重
+              required:
+              - expected_revision
+  /v1/projects/{id}/directions:
+    post:
+      operationId: v1_projects_id_directions_post
+      summary: 提交 CEO 指令及附件引用
+      tags:
+      - 项目与指令
+      x-permission: ceo
+      x-source: 02 已有
+      x-key-params: instruction、attachments、target_os、delivery_format、budget、deadline、acceptance
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  direction_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 dir_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: submitted 或 analyzing
+                  requirement_version_id:
+                    type: string
+                    x-doc-type: string
+                    description: 意图分析完成后生成，此时为 null
+                  clarification_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 待澄清问题数，初始为 0
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                instruction:
+                  type: string
+                  x-doc-type: string
+                  description: CEO 指令正文，1 至 20000 字符
+                attachments:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 附件引用列表，元素含 artifact_version_id
+                target_os:
+                  type: string
+                  x-doc-type: string
+                  description: 目标操作系统及版本
+                delivery_format:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 交付格式枚举，含 docx、csv、png、svg、zip、native
+                budget:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 含 amount 与 currency
+                deadline:
+                  type: string
+                  x-doc-type: string
+                  description: ISO 8601 日期
+                acceptance:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: CEO 提出的验收要点，元素含 criterion_key 与 expected
+              required:
+              - instruction
+              - target_os
+              - delivery_format
+              - budget
+    get:
+      operationId: v1_projects_id_directions_get
+      summary: 指令历史
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: cursor
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 指令摘要列表，含 direction_id、instruction_digest、status、created_at
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+  /v1/directions/{id}:
+    get:
+      operationId: v1_directions_id_get
+      summary: 指令详情与意图分析结果
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  direction_id:
+                    type: string
+                    x-doc-type: string
+                  instruction:
+                    type: string
+                    x-doc-type: string
+                    description: 原始指令正文
+                  attachments:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 附件引用
+                  intent_summary:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 意图分析结果，含 dimension、level、evidence_refs、gap、impact
+                  confidence_by_dimension:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 各维度置信度，取 high、medium、low
+                  assumptions:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 已声明假设列表
+                  clarifications:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 待澄清问题列表，含 question_id、question、blocking_criterion_ids
+                  requirement_version_id:
+                    type: string
+                    x-doc-type: string
+                  deliverables:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 交付物清单
+                  acceptance_criteria:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 验收项清单，含 criterion_id、expected、procedure、mandatory
+                  tasks:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 任务书，含 key、parent_key、owner_role、depends_on、criterion_ids
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/directions/{id}/clarifications:
+    get:
+      operationId: v1_directions_id_clarifications_get
+      summary: 待澄清事项清单
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 待澄清问题列表，含 question_id、question、blocking_criterion_ids、asked_at
+                  pending_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 未答复问题数
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/directions/{id}/clarifications/{qid}/answer:
+    post:
+      operationId: v1_directions_id_clarifications_qid_answer_post
+      summary: CEO 答复澄清问题
+      tags:
+      - 项目与指令
+      x-permission: ceo
+      x-source: 本文件新增
+      x-key-params: answer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  question_id:
+                    type: string
+                    x-doc-type: string
+                  answered_at:
+                    type: string
+                    x-doc-type: string
+                  pending_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 答复后剩余问题数
+                  requirement_version_id:
+                    type: string
+                    x-doc-type: string
+                    description: 全部关键问题答复后生成的冻结需求版本
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      - name: qid
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 qid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                answer:
+                  type: string
+                  x-doc-type: string
+                  description: 答复正文，1 至 4000 字符
+              required:
+              - answer
+  /v1/projects/{id}/snapshot:
+    get:
+      operationId: v1_projects_id_snapshot_get
+      summary: 项目状态快照、任务摘要与事件游标
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 02 已有
+      x-key-params: include
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project_id:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: 当前项目状态
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                  tasks:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 任务摘要，含 task_id、key、title、status、owner_id、blocked_reason
+                  blockers:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 阻塞项，含 task_id、reason、blocking_task_ids
+                  budget:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 含 amount、spent、projected
+                  event_cursor:
+                    type: string
+                    x-doc-type: string
+                    description: 可用于订阅增量事件的当前 seq
+                  server_time:
+                    type: string
+                    x-doc-type: string
+                    description: 服务端时间戳
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                include:
+                  type: string
+                  x-doc-type: string
+                  description: 逗号分隔的附加内容，取 tasks、runs、blockers、artifacts
+  /v1/projects/{id}/events:
+    get:
+      operationId: v1_projects_id_events_get
+      summary: SSE 增量事件订阅
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 02 已有
+      x-key-params: Last-Event-ID、types、since_seq
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: SSE data 字段，事件信封结构，含 id、seq、type、actor_id、occurred_at、payload
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                Last-Event-ID:
+                  type: string
+                  x-doc-type: string
+                  description: 请求头，携带上次收到的最后事件 id
+                types:
+                  type: string
+                  x-doc-type: string
+                  description: 逗号分隔的事件类型过滤；缺省订阅全部
+                since_seq:
+                  type: integer
+                  x-doc-type: integer
+                  description: 从指定 seq 之后开始推送
+  /v1/projects/{id}/timeline:
+    get:
+      operationId: v1_projects_id_timeline_get
+      summary: 项目活动时间线
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: cursor、entity_type、actor_id
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 时间线条目，含 occurred_at、entity_type、entity_id、summary、actor_id、ref
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+                entity_type:
+                  type: string
+                  x-doc-type: string
+                  description: 过滤实体类型，取 task、run、meeting、memory、release
+                actor_id:
+                  type: string
+                  x-doc-type: string
+                  description: 过滤操作者，含类型前缀
+  /v1/projects/{id}/dependencies:
+    get:
+      operationId: v1_projects_id_dependencies_get
+      summary: 跨项目依赖图
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodes:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 依赖图节点，含 task_id、key、status
+                  edges:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 依赖边，含 from_task_id、to_task_id、type
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/projects/{id}/milestones:
+    get:
+      operationId: v1_projects_id_milestones_get
+      summary: 里程碑与截止条件
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 里程碑，含 milestone_id、title、due_at、exit_conditions、status
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/disciplines:
+    get:
+      operationId: v1_disciplines_get
+      summary: 学科范围登记表，含研究增量与接入顺序
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: status、institute
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 学科登记项，含 code、name、institute、research_delta、activation_order、status、gap_reason
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  x-doc-type: string
+                  description: 按接入状态过滤，取 available、pending、blocked
+                institute:
+                  type: string
+                  x-doc-type: string
+                  description: 按研究院过滤
+  /v1/disciplines/{code}:
+    get:
+      operationId: v1_disciplines_code_get
+      summary: 单个学科的完整登记
+      tags:
+      - 项目与指令
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 DS-06
+                  name:
+                    type: string
+                    x-doc-type: string
+                  institute:
+                    type: string
+                    x-doc-type: string
+                  core_question:
+                    type: string
+                    x-doc-type: string
+                    description: 核心研究问题
+                  research_delta:
+                    type: string
+                    x-doc-type: string
+                    description: 研究增量定义
+                  deliverables:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 交付物形态
+                  verification:
+                    type: string
+                    x-doc-type: string
+                    description: 验证方式
+                  dependencies:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 依赖与许可要求
+                  gap_reason:
+                    type: string
+                    x-doc-type: string
+                    description: 待接入时的缺口说明；available 时为 null
+                  linked_tools:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 关联工具条目，含 tool_id、version、availability
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: available、pending 或 blocked
+                    enum:
+                    - available
+                    - pending
+                    - blocked
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 code
+  /v1/projects/{id}/requirements:
+    get:
+      operationId: v1_projects_id_requirements_get
+      summary: 需求版本列表
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: cursor
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 需求版本列表，含 requirement_version_id、version_no、frozen_at、criterion_count
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+    post:
+      operationId: v1_projects_id_requirements_post
+      summary: 冻结新需求版本
+      tags:
+      - 需求 任务与验收
+      x-permission: pm
+      x-source: 本文件新增
+      x-key-params: base_version、deliverables、constraints、acceptance_criteria
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requirement_version_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 rv_ 加短标识
+                  version_no:
+                    type: integer
+                    x-doc-type: integer
+                    description: 版本序号，从 1 起递增
+                  frozen_at:
+                    type: string
+                    x-doc-type: string
+                    description: 冻结时间戳
+                  criterion_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 本版本全部验收项 id 列表
+                  base_version:
+                    type: string
+                    x-doc-type: string
+                    description: 基线版本；首次为 null
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                base_version:
+                  type: string
+                  x-doc-type: string
+                  description: 基线需求版本；首次冻结为 null
+                deliverables:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 交付物定义，元素含 type、format、target
+                constraints:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 约束项，含 target_os、runtime、licenses、data_policy
+                acceptance_criteria:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 验收项，含 criterion_key、expected、procedure、mandatory、target_environment、tolerance_ref
+              required:
+              - deliverables
+              - acceptance_criteria
+  /v1/requirements/{id}:
+    get:
+      operationId: v1_requirements_id_get
+      summary: 需求版本详情与差异
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requirement_version_id:
+                    type: string
+                    x-doc-type: string
+                  version_no:
+                    type: integer
+                    x-doc-type: integer
+                  base_version:
+                    type: string
+                    x-doc-type: string
+                  deliverables:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 交付物定义
+                  constraints:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 约束项
+                  acceptance_criteria:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 验收项完整定义
+                  frozen_at:
+                    type: string
+                    x-doc-type: string
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/requirements/{id}/diff:
+    get:
+      operationId: v1_requirements_id_diff_get
+      summary: 与基线版本的差异
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: base_version
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requirement_version_id:
+                    type: string
+                    x-doc-type: string
+                  base_version:
+                    type: string
+                    x-doc-type: string
+                  added_criteria:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 新增验收项 id 列表
+                  removed_criteria:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 移除验收项 id 列表
+                  modified_criteria:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 变更项，含 criterion_id、before、after
+                  deliverable_changes:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 交付物变更
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                base_version:
+                  type: string
+                  x-doc-type: string
+                  description: 对比基线；缺省与上一版本对比
+  /v1/requirements/{id}/approvals:
+    post:
+      operationId: v1_requirements_id_approvals_post
+      summary: 申请变更审批
+      tags:
+      - 需求 任务与验收
+      x-permission: supervisor
+      x-source: 本文件新增
+      x-key-params: change_summary、affected_criterion_ids
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  approval_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 appr_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: pending
+                  requested_by:
+                    type: string
+                    x-doc-type: string
+                    description: 含类型前缀的 actor_id
+                  created_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                change_summary:
+                  type: string
+                  x-doc-type: string
+                  description: 变更说明，1 至 4000 字符
+                affected_criterion_ids:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 受影响验收项 id 列表
+              required:
+              - change_summary
+              - affected_criterion_ids
+    get:
+      operationId: v1_requirements_id_approvals_get
+      summary: 审批记录
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 审批记录，含 approval_id、status、requested_by、decided_by、change_summary、decided_at
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/projects/{id}/criteria:
+    get:
+      operationId: v1_projects_id_criteria_get
+      summary: 验收矩阵
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: mandatory_only、status
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 验收项，含 criterion_id、key、expected、procedure、mandatory、status、target_environment、tolerance_ref、latest_result
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mandatory_only:
+                  type: boolean
+                  x-doc-type: boolean
+                  description: 仅返回强制验收项
+                status:
+                  type: string
+                  x-doc-type: string
+                  description: 按验收项状态过滤，取 pending、accepted、rework、blocked
+  /v1/projects/{id}/criteria/{cid}:
+    get:
+      operationId: v1_projects_id_criteria_cid_get
+      summary: 单项验收条件详情与结果
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  criterion_id:
+                    type: string
+                    x-doc-type: string
+                  requirement_version_id:
+                    type: string
+                    x-doc-type: string
+                  key:
+                    type: string
+                    x-doc-type: string
+                  expected:
+                    type: string
+                    x-doc-type: string
+                    description: 预期结果描述
+                  procedure:
+                    type: string
+                    x-doc-type: string
+                    description: 验证方法
+                  mandatory:
+                    type: boolean
+                    x-doc-type: boolean
+                    description: 是否为强制验收项
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: pending、accepted、rework 或 blocked
+                    enum:
+                    - pending
+                    - accepted
+                    - rework
+                    - blocked
+                  target_environment:
+                    type: string
+                    x-doc-type: string
+                    description: 目标环境描述
+                  tolerance_ref:
+                    type: string
+                    x-doc-type: string
+                    description: 容差登记表条目引用；未登记视为未通过
+                  results:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 历次复核结果，含 review_id、actual、status、evidence_ids、reproduce_steps
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      - name: cid
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 cid
+  /v1/projects/{id}/tasks:
+    get:
+      operationId: v1_projects_id_tasks_get
+      summary: 任务列表，支持状态与负责人筛选
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: status、owner_id、criterion_ids、cursor
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 任务摘要，含 task_id、key、title、status、owner_id、priority、criterion_ids、blocked_reason
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  x-doc-type: string
+                  description: 按任务状态过滤，多值逗号分隔
+                owner_id:
+                  type: string
+                  x-doc-type: string
+                  description: 按负责人过滤
+                criterion_ids:
+                  type: string
+                  x-doc-type: string
+                  description: 按承担的验收项过滤
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+    post:
+      operationId: v1_projects_id_tasks_post
+      summary: 创建任务
+      tags:
+      - 需求 任务与验收
+      x-permission: pm
+      x-source: 本文件新增
+      x-key-params: key、parent_id、owner_id、inputs、outputs、depends_on、criterion_ids、priority
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 task_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: draft
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 初始为 1
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  x-doc-type: string
+                  description: 项目内唯一任务键，1 至 64 字符
+                parent_id:
+                  type: string
+                  x-doc-type: string
+                  description: 父任务 id；顶层为 null
+                owner_id:
+                  type: string
+                  x-doc-type: string
+                  description: 负责智能体 id；空表示待调度
+                inputs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 输入引用，元素含 type、ref、content_type
+                outputs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 期望产出，元素含 type、format
+                depends_on:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 前置任务 id 列表；必须无环
+                criterion_ids:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 承担的验收项 id 列表
+                priority:
+                  type: integer
+                  x-doc-type: integer
+                  description: 优先级，缺省 0，数值越大越优先
+                required_capabilities:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 所需能力标签集合，缺省由角色推导
+                required_tools:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 所需工具与版本约束
+                required_data_level:
+                  type: string
+                  x-doc-type: string
+                  description: 可接触的最高数据等级，取 public、internal、confidential、restricted
+                review_only:
+                  type: boolean
+                  x-doc-type: boolean
+                  description: 是否为独立复核任务
+              required:
+              - key
+              - inputs
+              - outputs
+              - depends_on
+              - criterion_ids
+  /v1/tasks/{id}:
+    get:
+      operationId: v1_tasks_id_get
+      summary: 任务详情
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                  project_id:
+                    type: string
+                    x-doc-type: string
+                  key:
+                    type: string
+                    x-doc-type: string
+                  title:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: 当前任务状态
+                  owner_id:
+                    type: string
+                    x-doc-type: string
+                    description: 负责人；待调度时为 null
+                  priority:
+                    type: integer
+                    x-doc-type: integer
+                  inputs:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 输入引用
+                  outputs:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 期望产出
+                  depends_on:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 前置任务
+                  criterion_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 承担的验收项
+                  required_capabilities:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 所需能力标签
+                  review_only:
+                    type: boolean
+                    x-doc-type: boolean
+                    description: 是否为复核任务
+                  blocked_reason:
+                    type: string
+                    x-doc-type: string
+                    description: 阻塞时的具名原因
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+    patch:
+      operationId: v1_tasks_id_patch
+      summary: 修改任务范围、负责人、优先级
+      tags:
+      - 需求 任务与验收
+      x-permission: supervisor
+      x-source: 本文件新增
+      x-key-params: expected_revision
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 递增后版本号
+                  owner_id:
+                    type: string
+                    x-doc-type: string
+                    description: 变更后负责人
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_revision:
+                  type: integer
+                  x-doc-type: integer
+                  description: 必须等于当前 revision，否则返回 409 REVISION_CONFLICT
+                owner_id:
+                  type: string
+                  x-doc-type: string
+                  description: 变更负责人；空字符串表示置为待调度
+                priority:
+                  type: integer
+                  x-doc-type: integer
+                  description: 优先级
+                title:
+                  type: string
+                  x-doc-type: string
+                  description: 标题
+                inputs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 输入引用；不覆盖已有产物
+                outputs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 期望产出
+              required:
+              - expected_revision
+  /v1/tasks/{id}/transitions:
+    post:
+      operationId: v1_tasks_id_transitions_post
+      summary: 受控状态变更
+      tags:
+      - 需求 任务与验收
+      x-permission: 按状态判定
+      x-source: 02 已有
+      x-key-params: to_status、expected_revision、reason、evidence_refs
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                  from_status:
+                    type: string
+                    x-doc-type: string
+                    description: 迁移前状态
+                  to_status:
+                    type: string
+                    x-doc-type: string
+                    description: 迁移后状态
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 递增后版本号
+                  transition_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 tr_ 加短标识
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to_status:
+                  type: string
+                  x-doc-type: string
+                  description: 目标状态，取自任务状态机
+                expected_revision:
+                  type: integer
+                  x-doc-type: integer
+                  description: 乐观并发校验
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 变更理由；blocked 与 rework 必填
+                evidence_refs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 关联证据引用，元素含 type、ref
+              required:
+              - to_status
+              - expected_revision
+  /v1/tasks/{id}/dependencies:
+    get:
+      operationId: v1_tasks_id_dependencies_get
+      summary: 前置与后继任务
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  predecessors:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 前置任务，含 task_id、key、status
+                  successors:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 后继任务，含 task_id、key、status
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/tasks/{id}/runs:
+    get:
+      operationId: v1_tasks_id_runs_get
+      summary: 该任务的全部运行记录
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: cursor
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 运行记录，含 run_id、attempt、tool_version、exit_code、started_at、ended_at、status
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+  /v1/tasks/{id}/history:
+    get:
+      operationId: v1_tasks_id_history_get
+      summary: 可重放的状态历史
+      tags:
+      - 需求 任务与验收
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: cursor
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 历史条目，含 transition_id、from_status、to_status、actor_id、occurred_at、reason、revision
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+  /v1/jobs/{id}/lease:
+    post:
+      operationId: v1_jobs_id_lease_post
+      summary: Worker 领取作业并取得租约代次
+      tags:
+      - 运行 证据与产物
+      x-permission: service
+      x-source: 本文件新增
+      x-key-params: worker_id、lease_seconds
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lease_token:
+                    type: string
+                    x-doc-type: string
+                    description: 续租与提交凭据，单次运行有效
+                  lease_generation:
+                    type: integer
+                    x-doc-type: integer
+                    description: 租约代次，递增
+                  attempt:
+                    type: integer
+                    x-doc-type: integer
+                    description: 尝试次数，递增
+                  expires_at:
+                    type: string
+                    x-doc-type: string
+                    description: 租约到期时间戳
+                  job_payload:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 作业载荷，含 task_id、tool_id、tool_version、input_refs、output_scope
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                worker_id:
+                  type: string
+                  x-doc-type: string
+                  description: 领取作业的 Worker 标识
+                lease_seconds:
+                  type: integer
+                  x-doc-type: integer
+                  description: 租约时长秒数，不得超过项目配置上限
+              required:
+              - worker_id
+  /v1/jobs/{id}/lease/renew:
+    post:
+      operationId: v1_jobs_id_lease_renew_post
+      summary: 续租
+      tags:
+      - 运行 证据与产物
+      x-permission: service
+      x-source: 本文件新增
+      x-key-params: lease_token、lease_seconds
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lease_generation:
+                    type: integer
+                    x-doc-type: integer
+                    description: 代次不变
+                  expires_at:
+                    type: string
+                    x-doc-type: string
+                    description: 续租后到期时间戳
+                  attempt:
+                    type: integer
+                    x-doc-type: integer
+                    description: 当前尝试次数
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lease_token:
+                  type: string
+                  x-doc-type: string
+                  description: 当前有效租约凭据
+                lease_seconds:
+                  type: integer
+                  x-doc-type: integer
+                  description: 续租时长秒数
+              required:
+              - lease_token
+  /v1/runs:
+    post:
+      operationId: v1_runs_post
+      summary: 提交运行结果
+      tags:
+      - 运行 证据与产物
+      x-permission: service
+      x-source: 本文件新增
+      x-key-params: task_id、attempt、tool_version、input_digests、exit_code、output_refs、logs_ref、validation_results
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 run_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: completed 或 failed
+                  evidence_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 自动登记的证据 id 列表
+                  artifact_version_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 自动登记的产物版本 id 列表
+                  received_at:
+                    type: string
+                    x-doc-type: string
+                    description: 提交接收时间戳
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task_id:
+                  type: string
+                  x-doc-type: string
+                  description: 所属任务 id
+                attempt:
+                  type: integer
+                  x-doc-type: integer
+                  description: 必须等于当前作业的 attempt
+                tool_version:
+                  type: string
+                  x-doc-type: string
+                  description: 工具版本，须与登记版本一致
+                input_digests:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 输入内容摘要，元素含 ref、sha256
+                exit_code:
+                  type: integer
+                  x-doc-type: integer
+                  description: 进程退出码
+                output_refs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 产出引用，元素含 type、ref、sha256、media_type
+                logs_ref:
+                  type: string
+                  x-doc-type: string
+                  description: 日志引用
+                validation_results:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 工具自校验结果，含 check、expected、actual、passed
+                lease_token:
+                  type: string
+                  x-doc-type: string
+                  description: 作业租约凭据
+                repro_binding:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 复现绑定，含 rng_algorithm、seed、image_digest、toolchain_lock_sha256、thread_count、float_mode
+              required:
+              - task_id
+              - attempt
+              - tool_version
+              - input_digests
+              - exit_code
+              - output_refs
+              - logs_ref
+              - validation_results
+              - lease_token
+  /v1/runs/{id}:
+    get:
+      operationId: v1_runs_id_get
+      summary: 运行详情
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run_id:
+                    type: string
+                    x-doc-type: string
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                  attempt:
+                    type: integer
+                    x-doc-type: integer
+                  tool_id:
+                    type: string
+                    x-doc-type: string
+                  tool_version:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: running、completed、failed、timeout 或 cancelled
+                    enum:
+                    - running
+                    - completed
+                    - failed
+                    - timeout
+                    - cancelled
+                  exit_code:
+                    type: integer
+                    x-doc-type: integer
+                  input_digests:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 输入摘要
+                  output_refs:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 产出引用
+                  validation_results:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 自校验结果
+                  repro_binding:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 复现绑定要素
+                  started_at:
+                    type: string
+                    x-doc-type: string
+                  ended_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/runs/{id}/logs:
+    get:
+      operationId: v1_runs_id_logs_get
+      summary: 运行日志
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: tail、level
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lines:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 日志行，元素含 ts、level、message
+                  truncated:
+                    type: boolean
+                    x-doc-type: boolean
+                    description: 是否因 tail 截断
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tail:
+                  type: integer
+                  x-doc-type: integer
+                  description: 返回末尾行数，缺省 200
+                level:
+                  type: string
+                  x-doc-type: string
+                  description: 日志级别过滤，取 debug、info、warn、error
+  /v1/runs/{id}/evidence:
+    get:
+      operationId: v1_runs_id_evidence_get
+      summary: 运行关联证据
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 证据条目，含 evidence_id、kind、digest、source_ref、registered_at
+                  partial:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 因超时回队而标记为部分可用、不可作为有效证据引用的产物
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/tools:
+    get:
+      operationId: v1_tools_get
+      summary: 已注册工具与能力清单
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: capability、availability
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 工具摘要，含 tool_id、name、version、capability、availability、gap_reason、discipline_code
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                capability:
+                  type: string
+                  x-doc-type: string
+                  description: 按能力过滤
+                availability:
+                  type: string
+                  x-doc-type: string
+                  description: 按接入状态过滤，取 available、pending、blocked
+  /v1/tools/{id}:
+    get:
+      operationId: v1_tools_id_get
+      summary: 工具规格详情
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tool_id:
+                    type: string
+                    x-doc-type: string
+                  name:
+                    type: string
+                    x-doc-type: string
+                  version:
+                    type: string
+                    x-doc-type: string
+                  capability:
+                    type: string
+                    x-doc-type: string
+                  layer:
+                    type: string
+                    x-doc-type: string
+                    description: platform 或 discipline
+                  owner:
+                    type: string
+                    x-doc-type: string
+                    description: 责任岗位
+                  discipline_code:
+                    type: string
+                    x-doc-type: string
+                    description: 学科工具所属学科；平台层为 null
+                  availability:
+                    type: string
+                    x-doc-type: string
+                    description: available、pending 或 blocked
+                    enum:
+                    - available
+                    - pending
+                    - blocked
+                  gap_reason:
+                    type: string
+                    x-doc-type: string
+                    description: pending 或 blocked 时的缺口说明
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/labs:
+    get:
+      operationId: v1_labs_get
+      summary: 实验室能力与接入状态
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: status、discipline_code
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 实验室能力，含 lab_id、discipline_code、capability、availability、gap_reason、tool_ids
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  x-doc-type: string
+                  description: 按接入状态过滤
+                discipline_code:
+                  type: string
+                  x-doc-type: string
+                  description: 按学科编号过滤
+  /v1/labs/{id}:
+    get:
+      operationId: v1_labs_id_get
+      summary: 单个实验室能力详情与缺口说明
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lab_id:
+                    type: string
+                    x-doc-type: string
+                  discipline_code:
+                    type: string
+                    x-doc-type: string
+                  capability:
+                    type: string
+                    x-doc-type: string
+                  input_spec:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 支持的输入及格式
+                  output_spec:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 支持的输出及格式
+                  verification:
+                    type: string
+                    x-doc-type: string
+                    description: 验证方式
+                  availability:
+                    type: string
+                    x-doc-type: string
+                  gap_reason:
+                    type: string
+                    x-doc-type: string
+                    description: 缺口说明
+                  owner:
+                    type: string
+                    x-doc-type: string
+                    description: 责任岗位
+                  tool_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 支撑工具及版本
+                  linked_tool_entries:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 12 登记册中的工具条目位置
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/labs/{id}/activation:
+    get:
+      operationId: v1_labs_id_activation_get
+      summary: 该能力的准入条件与最近验证记录
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lab_id:
+                    type: string
+                    x-doc-type: string
+                  activation_gate:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 准入条件清单，含 check、description、satisfied
+                  latest_verification:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 最近验证记录，含 sample_ref、verified_tool_version、verified_at、result
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/labs/{id}/activation/verify:
+    post:
+      operationId: v1_labs_id_activation_verify_post
+      summary: 执行准入验证并更新接入状态
+      tags:
+      - 运行 证据与产物
+      x-permission: qa
+      x-source: 本文件新增
+      x-key-params: sample_ref
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lab_id:
+                    type: string
+                    x-doc-type: string
+                  availability:
+                    type: string
+                    x-doc-type: string
+                    description: 验证后的接入状态
+                  gate_results:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 逐项准入结果，含 check、passed、detail
+                  verified_tool_version:
+                    type: string
+                    x-doc-type: string
+                    description: 通过验证的工具版本
+                  verified_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sample_ref:
+                  type: string
+                  x-doc-type: string
+                  description: 用于验证的样例产物引用
+                observed_values:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 实测值字典，键为检查项名
+              required:
+              - sample_ref
+  /v1/artifacts:
+    get:
+      operationId: v1_artifacts_get
+      summary: 产物列表
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: project_id、type、cursor
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 产物摘要，含 artifact_id、type、name、latest_version、created_at
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 按项目过滤
+                type:
+                  type: string
+                  x-doc-type: string
+                  description: 按产物类型过滤
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+  /v1/artifacts/{id}:
+    get:
+      operationId: v1_artifacts_id_get
+      summary: 产物版本详情
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  artifact_id:
+                    type: string
+                    x-doc-type: string
+                  type:
+                    type: string
+                    x-doc-type: string
+                  name:
+                    type: string
+                    x-doc-type: string
+                  versions:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 版本列表，含 version_id、sha256、media_type、role、created_at、created_by
+                  latest_version_id:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/artifacts/{id}/download:
+    get:
+      operationId: v1_artifacts_id_download_get
+      summary: 发放短有效期下载凭据
+      tags:
+      - 运行 证据与产物
+      x-permission: member
+      x-source: 02 已有
+      x-key-params: version_id
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  download_url:
+                    type: string
+                    x-doc-type: string
+                    description: 短有效期下载凭据
+                  sha256:
+                    type: string
+                    x-doc-type: string
+                    description: 产物内容摘要
+                  media_type:
+                    type: string
+                    x-doc-type: string
+                    description: 内容类型
+                  expires_at:
+                    type: string
+                    x-doc-type: string
+                    description: 凭据到期时间戳
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version_id:
+                  type: string
+                  x-doc-type: string
+                  description: 指定版本；缺省为最新版本
+  /v1/tasks/{id}/reviews:
+    post:
+      operationId: v1_tasks_id_reviews_post
+      summary: 登记复核结论
+      tags:
+      - 复核 会议与知识
+      x-permission: reviewer
+      x-source: 02 已有
+      x-key-params: results、decision、next_actions、artifact_versions
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  review_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 rev_ 加短标识
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                  decision:
+                    type: string
+                    x-doc-type: string
+                    description: accepted、rework 或 blocked
+                    enum:
+                    - accepted
+                    - rework
+                    - blocked
+                  failed_criterion_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 未通过的验收项 id 列表
+                  task_status:
+                    type: string
+                    x-doc-type: string
+                    description: 复核后任务状态
+                  recorded_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                results:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 逐项结果，含 criterion_id、expected、actual、status、evidence_ids、reproduce_steps
+                decision:
+                  type: string
+                  x-doc-type: string
+                  description: 复核结论，取 accepted、rework、blocked
+                next_actions:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 后续动作，含 action、owner_id、due_at
+                artifact_versions:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 被复核的产物版本引用
+                reviewer_id:
+                  type: string
+                  x-doc-type: string
+                  description: 复核人 agent_id；须通过独立性检查
+                requirement_version:
+                  type: string
+                  x-doc-type: string
+                  description: 复核所依据的冻结需求版本
+              required:
+              - results
+              - decision
+              - next_actions
+              - artifact_versions
+              - reviewer_id
+              - requirement_version
+    get:
+      operationId: v1_tasks_id_reviews_get
+      summary: 复核历史
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 复核记录，含 review_id、reviewer_id、decision、failed_criterion_ids、recorded_at、artifact_versions
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/reviews/{id}:
+    get:
+      operationId: v1_reviews_id_get
+      summary: 复核详情
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  review_id:
+                    type: string
+                    x-doc-type: string
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                  reviewer_id:
+                    type: string
+                    x-doc-type: string
+                  decision:
+                    type: string
+                    x-doc-type: string
+                  results:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 逐项结果
+                  next_actions:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 后续动作
+                  artifact_versions:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 被复核产物版本
+                  requirement_version:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/threads:
+    get:
+      operationId: v1_threads_get
+      summary: 会话列表
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: project_id、participant
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 会话摘要，含 thread_id、title、participants、last_activity_at
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 按项目过滤
+                participant:
+                  type: string
+                  x-doc-type: string
+                  description: 按参与者 agent_id 过滤
+  /v1/threads/{id}/messages:
+    post:
+      operationId: v1_threads_id_messages_post
+      summary: 发送消息
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: body、recipient_scope、attachments、task_id
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 msg_ 加短标识
+                  thread_id:
+                    type: string
+                    x-doc-type: string
+                  version:
+                    type: integer
+                    x-doc-type: integer
+                    description: 消息版本号
+                  sent_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body:
+                  type: string
+                  x-doc-type: string
+                  description: 消息正文，1 至 20000 字符
+                recipient_scope:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 收件范围，含 agent_id 或 org_id
+                attachments:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 附件引用列表
+                task_id:
+                  type: string
+                  x-doc-type: string
+                  description: 关联任务
+              required:
+              - body
+              - recipient_scope
+  /v1/meetings:
+    post:
+      operationId: v1_meetings_post
+      summary: 发起异步会议
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: agenda、participants、related_tasks
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meeting_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 mtg_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: scheduled 或 running
+                  round_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 已进行的轮次
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agenda:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 议题列表，元素含 topic、related_task_ids
+                participants:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 参与者 agent_id 列表
+                related_tasks:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 关联任务 id 列表
+              required:
+              - agenda
+              - participants
+  /v1/meetings/{id}:
+    get:
+      operationId: v1_meetings_id_get
+      summary: 会议详情与逐轮发言
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meeting_id:
+                    type: string
+                    x-doc-type: string
+                  agenda:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 议题
+                  participants:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 参与者
+                  rounds:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 逐轮发言，含 round_index、statements
+                  decisions:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 决议，含 decision_id、statement、objections
+                  action_items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 行动项，含 action_item_id、owner_id、due_at、status、idempotency_key
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/meetings/{id}/action-items/{aid}/confirm:
+    post:
+      operationId: v1_meetings_id_action_items_aid_confirm_post
+      summary: 确认行动项并派发任务
+      tags:
+      - 复核 会议与知识
+      x-permission: participant
+      x-source: 本文件新增
+      x-key-params: idempotency_key、task_spec
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  action_item_id:
+                    type: string
+                    x-doc-type: string
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                    description: 创建的重复任务 id
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: confirmed
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      - name: aid
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 aid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                idempotency_key:
+                  type: string
+                  x-doc-type: string
+                  description: 幂等键；同一键重复确认只创建一次任务
+                task_spec:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 待创建任务定义，含 key、title、owner_id、inputs、outputs、depends_on、criterion_ids
+              required:
+              - idempotency_key
+              - task_spec
+  /v1/sources:
+    get:
+      operationId: v1_sources_get
+      summary: 资料检索
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: q、project_id、filters、mode
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 资料条目，含 source_id、title、authors、url、version、fetched_at、content_hash、data_level
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                q:
+                  type: string
+                  x-doc-type: string
+                  description: 检索关键词，1 至 512 字符
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 限定项目范围
+                filters:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 结构化过滤，含 source_type、date_from、date_to、data_level
+                mode:
+                  type: string
+                  x-doc-type: string
+                  description: 检索模式，取 keyword、vector、hybrid
+              required:
+              - q
+  /v1/sources/{id}:
+    get:
+      operationId: v1_sources_id_get
+      summary: 资料详情与引用定位
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source_id:
+                    type: string
+                    x-doc-type: string
+                  title:
+                    type: string
+                    x-doc-type: string
+                  authors:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 作者或机构
+                  url:
+                    type: string
+                    x-doc-type: string
+                    description: 来源地址
+                  version:
+                    type: string
+                    x-doc-type: string
+                    description: 版本或抓取时间
+                  fetched_at:
+                    type: string
+                    x-doc-type: string
+                    description: 抓取时间
+                  content_hash:
+                    type: string
+                    x-doc-type: string
+                    description: 内容哈希
+                  data_level:
+                    type: string
+                    x-doc-type: string
+                    description: public、internal、confidential 或 restricted
+                    enum:
+                    - public
+                    - internal
+                    - confidential
+                    - restricted
+                  claims:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 该来源支持的主张，含 claim_id、statement、locator
+                  body:
+                    type: string
+                    x-doc-type: string
+                    description: 正文；受权限与数据分级限制
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/agents/{id}/memory:
+    get:
+      operationId: v1_agents_id_memory_get
+      summary: 该智能体可见的记忆条目
+      tags:
+      - 复核 会议与知识
+      x-permission: self_or_supervisor
+      x-source: 本文件新增
+      x-key-params: scope、project_id
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 记忆条目摘要，含 entry_id、kind、scope、status、created_at、source_count
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scope:
+                  type: string
+                  x-doc-type: string
+                  description: 记忆范围过滤，取 L0、L1、L2、L3
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 限定项目范围
+    post:
+      operationId: v1_agents_id_memory_post
+      summary: 写入记忆条目
+      tags:
+      - 记忆
+      x-permission: self_or_supervisor
+      x-source: 本文件新增
+      x-key-params: kind、content_ref、source_refs、scope、sensitivity、access_level
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entry_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 mem_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: active
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 初始为 1
+                  embedding_indexed:
+                    type: boolean
+                    x-doc-type: boolean
+                    description: 是否已写入向量索引；索引为可选派生
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind:
+                  type: string
+                  x-doc-type: string
+                  description: 条目类型，取 fact、procedure、decision、observation、reference
+                content_ref:
+                  type: string
+                  x-doc-type: string
+                  description: 内容引用，指向对象存储中的版本化对象
+                source_refs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 可核验来源列表，元素含 type、ref、locator；不得为空
+                scope:
+                  type: string
+                  x-doc-type: string
+                  description: 记忆范围，取 L0、L1、L2、L3
+                sensitivity:
+                  type: string
+                  x-doc-type: string
+                  description: 数据分级，取 public、internal、confidential、restricted
+                access_level:
+                  type: string
+                  x-doc-type: string
+                  description: 访问级别，取 private、team、org
+                kind_detail:
+                  type: string
+                  x-doc-type: string
+                  description: 条目细分说明
+                expires_at:
+                  type: string
+                  x-doc-type: string
+                  description: 有效期；缺省按层默认
+                validity:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 有效期条件，含 from、to、conditions
+              required:
+              - kind
+              - content_ref
+              - source_refs
+              - scope
+              - sensitivity
+              - access_level
+  /v1/agents/{id}/timeline:
+    get:
+      operationId: v1_agents_id_timeline_get
+      summary: 模型调用、任务、会议、记忆变更摘要
+      tags:
+      - 复核 会议与知识
+      x-permission: self_or_supervisor
+      x-source: 02 已有
+      x-key-params: cursor、kind
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 摘要条目，含 occurred_at、kind、entity_id、summary、actor_id
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor:
+                  type: string
+                  x-doc-type: string
+                  description: 分页游标
+                kind:
+                  type: string
+                  x-doc-type: string
+                  description: 过滤类型，取 model、task、meeting、memory
+  /v1/agents/{id}/memory/search:
+    get:
+      operationId: v1_agents_id_memory_search_get
+      summary: 召回记忆条目
+      tags:
+      - 记忆
+      x-permission: self_or_supervisor
+      x-source: 本文件新增
+      x-key-params: q、scope、kind、status、project_id、filters、limit
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 命中条目，含 entry_id、kind、scope、status、score、snippet、source_refs、created_at
+                  total:
+                    type: integer
+                    x-doc-type: integer
+                    description: 候选集总数
+                  truncated:
+                    type: boolean
+                    x-doc-type: boolean
+                    description: 是否因 limit 截断
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                q:
+                  type: string
+                  x-doc-type: string
+                  description: 检索式，1 至 512 字符
+                scope:
+                  type: string
+                  x-doc-type: string
+                  description: 记忆范围过滤
+                kind:
+                  type: string
+                  x-doc-type: string
+                  description: 条目类型过滤
+                status:
+                  type: string
+                  x-doc-type: string
+                  description: 状态过滤，取 active、superseded、expired、retracted；缺省仅 active
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 限定项目范围
+                filters:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 结构化过滤，含 source_ref、sensitivity、created_after、created_before
+                limit:
+                  type: integer
+                  x-doc-type: integer
+                  description: 返回条数，默认 20，上限 100
+              required:
+              - q
+  /v1/memory/{id}:
+    get:
+      operationId: v1_memory_id_get
+      summary: 记忆条目详情与来源
+      tags:
+      - 记忆
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entry_id:
+                    type: string
+                    x-doc-type: string
+                  agent_id:
+                    type: string
+                    x-doc-type: string
+                    description: 所属智能体
+                  kind:
+                    type: string
+                    x-doc-type: string
+                  scope:
+                    type: string
+                    x-doc-type: string
+                  content_ref:
+                    type: string
+                    x-doc-type: string
+                    description: 内容引用
+                  source_refs:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 来源引用列表
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: active、superseded、expired 或 retracted
+                    enum:
+                    - active
+                    - superseded
+                    - expired
+                    - retracted
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                  validity:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 有效期
+                  access_level:
+                    type: string
+                    x-doc-type: string
+                  sensitivity:
+                    type: string
+                    x-doc-type: string
+                  supersedes:
+                    type: string
+                    x-doc-type: string
+                    description: 被本条目取代的条目 id
+                  superseded_by:
+                    type: string
+                    x-doc-type: string
+                    description: 取代本条目的条目 id
+                  created_at:
+                    type: string
+                    x-doc-type: string
+                  created_by:
+                    type: string
+                    x-doc-type: string
+                    description: 含类型前缀的 actor_id
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/memory/{id}/correct:
+    post:
+      operationId: v1_memory_id_correct_post
+      summary: 人工纠正并生成新版本
+      tags:
+      - 记忆
+      x-permission: self_or_supervisor
+      x-source: 本文件新增
+      x-key-params: content_ref、source_refs、reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entry_id:
+                    type: string
+                    x-doc-type: string
+                    description: 新条目 id
+                  superseded_entry_id:
+                    type: string
+                    x-doc-type: string
+                    description: 被取代的旧条目 id
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 新条目版本号
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: active
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content_ref:
+                  type: string
+                  x-doc-type: string
+                  description: 纠正后的内容引用
+                source_refs:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 纠正依据的来源列表；不得为空
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 纠正理由，1 至 2000 字符
+              required:
+              - content_ref
+              - source_refs
+              - reason
+  /v1/memory/{id}/retract:
+    post:
+      operationId: v1_memory_id_retract_post
+      summary: 撤回并标记失效
+      tags:
+      - 记忆
+      x-permission: self_or_supervisor
+      x-source: 本文件新增
+      x-key-params: reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entry_id:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: retracted
+                  retracted_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 撤回理由，1 至 2000 字符
+              required:
+              - reason
+  /v1/knowledge/sources:
+    get:
+      operationId: v1_knowledge_sources_get
+      summary: 共享知识库检索
+      tags:
+      - 记忆
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: q、project_id、source_ref、filters、mode
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 共享知识条目，含 entry_id、claim、source_refs、confidence、data_level、updated_at
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                q:
+                  type: string
+                  x-doc-type: string
+                  description: 检索式，1 至 512 字符
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 限定项目范围
+                source_ref:
+                  type: string
+                  x-doc-type: string
+                  description: 按来源引用精确过滤
+                filters:
+                  type: object
+                  x-doc-type: object
+                  additionalProperties: true
+                  description: 结构化过滤，含 source_type、data_level、confidence
+                mode:
+                  type: string
+                  x-doc-type: string
+                  description: 检索模式，取 keyword、vector、hybrid
+              required:
+              - q
+  /v1/releases:
+    post:
+      operationId: v1_releases_post
+      summary: 创建发布候选并冻结版本
+      tags:
+      - 交付 签收与审计
+      x-permission: qa
+      x-source: 本文件新增
+      x-key-params: requirement_version、items、target_os
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  release_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 rel_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: frozen
+                  zip_sha256:
+                    type: string
+                    x-doc-type: string
+                    description: 交付包整体哈希
+                  item_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 交付项数
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                requirement_version:
+                  type: string
+                  x-doc-type: string
+                  description: 冻结需求版本 id
+                items:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 交付项，含 artifact_version_id、role、media_type
+                target_os:
+                  type: string
+                  x-doc-type: string
+                  description: 目标操作系统及版本
+                delivery_format:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 打包格式，元素取 zip
+              required:
+              - requirement_version
+              - items
+              - target_os
+              - delivery_format
+  /v1/releases/{id}:
+    get:
+      operationId: v1_releases_id_get
+      summary: 发布详情与清单
+      tags:
+      - 交付 签收与审计
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  release_id:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: frozen、release.ready、signed 或 rejected
+                  requirement_version:
+                    type: string
+                    x-doc-type: string
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 交付项清单
+                  zip_sha256:
+                    type: string
+                    x-doc-type: string
+                  target_os:
+                    type: string
+                    x-doc-type: string
+                  verification:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 成品包复验记录
+                  signoff:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 签收记录，含 decision、reason、signed_at
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/releases/{id}/bundle:
+    get:
+      operationId: v1_releases_id_bundle_get
+      summary: 获取交付包
+      tags:
+      - 交付 签收与审计
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  download_url:
+                    type: string
+                    x-doc-type: string
+                    description: 短有效期下载凭据
+                  zip_sha256:
+                    type: string
+                    x-doc-type: string
+                  manifest:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: manifest 内容，含 release_id、entries、image_digest、toolchain_lock_sha256、rng_algorithm、thread_count、float_mode
+                  expires_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/releases/{id}/verify:
+    post:
+      operationId: v1_releases_id_verify_post
+      summary: 登记成品包复验结果
+      tags:
+      - 交付 签收与审计
+      x-permission: qa
+      x-source: 本文件新增
+      x-key-params: zip_sha256、target_environment、results
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  release_id:
+                    type: string
+                    x-doc-type: string
+                  verified:
+                    type: boolean
+                    x-doc-type: boolean
+                    description: 全部强制验收项是否通过
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: release.ready 或 draft
+                  failed_criterion_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 未通过的强制验收项
+                  verified_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                zip_sha256:
+                  type: string
+                  x-doc-type: string
+                  description: 复验包哈希，须与冻结值一致
+                target_environment:
+                  type: string
+                  x-doc-type: string
+                  description: 复验环境描述
+                results:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 逐项结果，含 criterion_id、expected、actual、status、evidence_ids
+              required:
+              - zip_sha256
+              - target_environment
+              - results
+  /v1/releases/{id}/signoff:
+    post:
+      operationId: v1_releases_id_signoff_post
+      summary: CEO 签收冻结版本
+      tags:
+      - 交付 签收与审计
+      x-permission: ceo
+      x-source: 02 已有
+      x-key-params: decision、reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  release_id:
+                    type: string
+                    x-doc-type: string
+                  signoff_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 sign_ 加短标识
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: signed 或 rejected
+                  signed_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                decision:
+                  type: string
+                  x-doc-type: string
+                  description: 签收结论，取 accepted 或 rejected
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 理由，1 至 2000 字符
+              required:
+              - decision
+              - reason
+  /v1/audit:
+    get:
+      operationId: v1_audit_get
+      summary: 审计查询与导出
+      tags:
+      - 交付 签收与审计
+      x-permission: auditor
+      x-source: 本文件新增
+      x-key-params: project_id、actor_id、artifact_id、from、to、format
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 审计条目，含 audit_id、actor_id、actor_type、action、before、after、entity_id、correlation_id、occurred_at
+                  total:
+                    type: integer
+                    x-doc-type: integer
+                  export_url:
+                    type: string
+                    x-doc-type: string
+                    description: 导出文件短有效期链接；format 非 json 时提供
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 按项目过滤
+                actor_id:
+                  type: string
+                  x-doc-type: string
+                  description: 按操作者过滤
+                artifact_id:
+                  type: string
+                  x-doc-type: string
+                  description: 按产物过滤
+                from:
+                  type: string
+                  x-doc-type: string
+                  description: 起始时间 ISO 8601
+                to:
+                  type: string
+                  x-doc-type: string
+                  description: 结束时间 ISO 8601
+                format:
+                  type: string
+                  x-doc-type: string
+                  description: 输出格式，取 json、csv；缺省 json
+  /v1/agents:
+    get:
+      operationId: v1_agents_get
+      summary: 人员与岗位列表
+      tags:
+      - 交付 签收与审计
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: org_id、role
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 人员与岗位，含 agent_id、display_name、role、department、manager_id、availability、model_profile_id
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                org_id:
+                  type: string
+                  x-doc-type: string
+                  description: 按组织过滤
+                role:
+                  type: string
+                  x-doc-type: string
+                  description: 按岗位过滤
+  /v1/agents/{id}:
+    get:
+      operationId: v1_agents_id_get
+      summary: 身份、岗位、上级、模型配置摘要
+      tags:
+      - 交付 签收与审计
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent_id:
+                    type: string
+                    x-doc-type: string
+                    description: '含 agent: 前缀的完整标识或裸标识'
+                  display_name:
+                    type: string
+                    x-doc-type: string
+                  role:
+                    type: string
+                    x-doc-type: string
+                    description: 岗位
+                  department:
+                    type: string
+                    x-doc-type: string
+                  manager_id:
+                    type: string
+                    x-doc-type: string
+                    description: 上级；无上级为 null
+                  model_profile:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 模型配置摘要，含 model_profile_id、model_id、endpoint_ref、degraded
+                  availability:
+                    type: string
+                    x-doc-type: string
+                    description: available、busy、paused 或 offline
+                    enum:
+                    - available
+                    - busy
+                    - paused
+                    - offline
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/scheduler/queue:
+    post:
+      operationId: v1_scheduler_queue_post
+      summary: 调度队列视图
+      tags:
+      - 调度与工具
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: project_id、state、reason、limit
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 队列条目，含 task_id、key、state、waiting_since、owner_id、blocked_reason、candidate_count、blocked_scope
+                  load:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 负载分布，含 agent_id、current_load、max_concurrency、utilization
+                  total:
+                    type: integer
+                    x-doc-type: integer
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 限定项目范围
+                state:
+                  type: string
+                  x-doc-type: string
+                  description: 队列状态过滤，取 waiting、dispatched、blocked、leased
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 按阻塞原因过滤，取具名错误码
+                limit:
+                  type: integer
+                  x-doc-type: integer
+                  description: 返回条数，默认 100，上限 500
+  /v1/tasks/{id}/dispatch:
+    post:
+      operationId: v1_tasks_id_dispatch_post
+      summary: 人工改派
+      tags:
+      - 调度与工具
+      x-permission: supervisor
+      x-source: 本文件新增
+      x-key-params: agent_id、expected_revision、reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id:
+                    type: string
+                    x-doc-type: string
+                  owner_id:
+                    type: string
+                    x-doc-type: string
+                    description: 改派后的负责人
+                  revision:
+                    type: integer
+                    x-doc-type: integer
+                    description: 递增后版本号
+                  dispatch_id:
+                    type: string
+                    x-doc-type: string
+                    description: 派发决策记录 id
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agent_id:
+                  type: string
+                  x-doc-type: string
+                  description: 目标智能体 id
+                expected_revision:
+                  type: integer
+                  x-doc-type: integer
+                  description: 乐观并发校验
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 改派理由，1 至 2000 字符
+              required:
+              - agent_id
+              - expected_revision
+              - reason
+  /v1/agents/{id}/profile:
+    get:
+      operationId: v1_agents_id_profile_get
+      summary: 岗位能力画像
+      tags:
+      - 调度与工具
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent_id:
+                    type: string
+                    x-doc-type: string
+                  role:
+                    type: string
+                    x-doc-type: string
+                  department:
+                    type: string
+                    x-doc-type: string
+                  manager_id:
+                    type: string
+                    x-doc-type: string
+                    description: 上级，用于独立性检查
+                  capabilities:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 能力标签集合
+                  tools:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 可用工具及版本约束
+                  model_profile_id:
+                    type: string
+                    x-doc-type: string
+                    description: 模型配置；为空表示不可派发
+                  max_data_level:
+                    type: string
+                    x-doc-type: string
+                    description: 可接触的最高数据等级
+                  project_ids:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 可见项目集合
+                  availability:
+                    type: string
+                    x-doc-type: string
+                    description: available、busy、paused 或 offline
+                    enum:
+                    - available
+                    - busy
+                    - paused
+                    - offline
+                  max_concurrency:
+                    type: integer
+                    x-doc-type: integer
+                    description: 并发上限
+                  current_load:
+                    type: integer
+                    x-doc-type: integer
+                    description: 当前在途任务数
+                  stats:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 近期成功率、平均耗时、返工次数；仅用于打分，不进入人员档案展示
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+  /v1/tools/{id}/spec:
+    get:
+      operationId: v1_tools_id_spec_get
+      summary: 工具规格完整字段
+      tags:
+      - 调度与工具
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: —
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tool_id:
+                    type: string
+                    x-doc-type: string
+                  version:
+                    type: string
+                    x-doc-type: string
+                  capability:
+                    type: string
+                    x-doc-type: string
+                  layer:
+                    type: string
+                    x-doc-type: string
+                    description: platform 或 discipline
+                  owner:
+                    type: string
+                    x-doc-type: string
+                  discipline_code:
+                    type: string
+                    x-doc-type: string
+                    description: 学科工具所属学科
+                  input_schema:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 输入字段定义，元素含 field、type、required、constraint
+                  output_schema:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 输出字段定义
+                  artifact_types:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 可产生产物类型
+                  resource_limits:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 含 cpu、memory_mb、timeout_seconds
+                  network_policy:
+                    type: string
+                    x-doc-type: string
+                    description: 网络策略描述
+                  validation_rules:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 工具自校验规则
+                  reproducibility_binding:
+                    type: object
+                    x-doc-type: object
+                    additionalProperties: true
+                    description: 含 rng_algorithm、seed、image_digest、toolchain_lock_sha256、thread_count、float_mode
+                  verification:
+                    type: string
+                    x-doc-type: string
+                    description: L1、L2、L3 或组合
+                  availability:
+                    type: string
+                    x-doc-type: string
+                    description: available、pending 或 blocked
+                    enum:
+                    - available
+                    - pending
+                    - blocked
+                  gap_reason:
+                    type: string
+                    x-doc-type: string
+                    description: pending 或 blocked 时的缺口说明
+                  activation_gate:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 开放调度的准入条件
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+components:
+  schemas: {}
+  parameters: {}
+  responses:
+    Error:
+      description: 统一错误响应
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code:
+                type: string
+              message:
+                type: string
+              details:
+                type: object
+                additionalProperties: true
+            required:
+            - code
+            - message
