@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import Depends
+from fastapi import Depends, Request
 
 from ._contract import contract_router
 from sqlalchemy import func, select
@@ -28,17 +28,36 @@ from packages.shared.audit import record_audit
 from packages.shared.core import iso, new_id, now
 from packages.shared.errors import ApiError
 from packages.shared.events import append_event
-from packages.shared.permissions import Principal
-from packages.shared.state_machine import REVIEW_VERDICTS
+from packages.shared.permissions import PERM_CEO, PERM_PM, Principal
+from packages.shared.state_machine import REVIEW_VERDICTS, idempotency_fingerprint
 
 from ._deps import (
     decode_cursor,
     encode_cursor,
+    parse_filters,
     require_member,
     require_reviewer,
 )
 
 router = contract_router(tags=["复核 会议与知识"])
+
+
+def _parse_dt(value: Any):
+    """解析可选时间戳。空值返回 None，非空但格式非法抛 422。"""
+    import datetime
+
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime.datetime):
+        return value
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        raise ApiError("VALIDATION_FAILED", "时间戳格式无效: " + text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
 
 
 # ---------- 复核 ----------
@@ -174,6 +193,13 @@ def get_review(review_id: str, session: Session = Depends(get_db),
 
 
 # ---------- 会话与消息 ----------
+def _thread_item(th: Thread, last_activity_at) -> dict:
+    return {"thread_id": th.thread_id, "title": th.title,
+            "participants": list(th.participants or []),
+            "last_activity_at": iso(last_activity_at) if last_activity_at else None,
+            "created_at": iso(th.created_at)}
+
+
 @router.get("/threads")
 def get_threads(project_id: str | None = None, participant: str | None = None,
                 session: Session = Depends(get_db),
@@ -186,14 +212,62 @@ def get_threads(project_id: str | None = None, participant: str | None = None,
         stmt.order_by(Thread.created_at.desc()).limit(100)).scalars())
     items = []
     for th in rows:
-        msgs = session.execute(
+        parts = list(th.participants or [])
+        if participant and participant not in parts:
+            continue
+        last = session.execute(
             select(Message).where(Message.thread_id == th.thread_id)
-            .order_by(Message.created_at.desc()).limit(1)).scalars().all()
-        items.append({"thread_id": th.thread_id, "title": th.title,
-                      "project_id": th.project_id,
-                      "last_message_at": iso(msgs[0].created_at) if msgs else None,
-                      "created_at": iso(th.created_at)})
+            .order_by(Message.created_at.desc()).limit(1)).scalars().first()
+        items.append(_thread_item(th, last.created_at if last else th.last_activity_at))
     return {"items": items, "total": len(items)}
+
+
+@router.post("/threads")
+def post_threads(payload: dict[str, Any], session: Session = Depends(get_db),
+                 principal: Principal = Depends(require_member)) -> dict:
+    """创建会话。参与者须具备该项目可见性。"""
+    project_id = (payload.get("project_id") or "").strip()
+    if not project_id:
+        raise ApiError("VALIDATION_FAILED", "缺少 project_id")
+    principal.require_project(project_id)
+    title = (payload.get("title") or "").strip()
+    if not (1 <= len(title) <= 200):
+        raise ApiError("VALIDATION_FAILED", "title 长度须为 1 至 200 字符",
+                       {"title_length": len(title)})
+    participants = payload.get("participants") or []
+    if not participants:
+        raise ApiError("VALIDATION_FAILED", "participants 不得为空")
+    _check_participants(session, project_id, participants)
+
+    th = Thread(
+        thread_id=new_id("thr_"), project_id=project_id, title=title,
+        participants=list(participants),
+        related_task_ids=list(payload.get("related_task_ids") or []),
+        last_activity_at=None, created_at=now())
+    session.add(th)
+    session.flush()
+    return {"thread_id": th.thread_id, "title": th.title,
+            "participants": list(th.participants or []),
+            "created_at": iso(th.created_at)}
+
+
+def _check_participants(session: Session, project_id: str,
+                        participants: list[str]) -> None:
+    """参与者须带 actor_id 前缀，且具备该项目可见性。"""
+    from packages.db.models import Membership
+
+    for p in participants:
+        if not isinstance(p, str) or ":" not in p:
+            raise ApiError("VALIDATION_FAILED",
+                           "参与者须为带类型前缀的 actor_id: " + str(p),
+                           {"participant": p})
+    members = {m.agent_id for m in session.execute(
+        select(Membership).where(Membership.project_id == project_id)).scalars()}
+    for p in participants:
+        if p not in members:
+            raise ApiError("VALIDATION_FAILED",
+                           "参与者不具备该项目可见性: " + p,
+                           {"participant": p, "project_id": project_id})
 
 
 @router.post("/threads/{thread_id}/messages")
@@ -207,15 +281,24 @@ def post_messages(thread_id: str, payload: dict[str, Any],
     body = (payload.get("body") or "").strip()
     if not body:
         raise ApiError("VALIDATION_FAILED", "body 不得为空")
+    if len(body) > 20000:
+        raise ApiError("VALIDATION_FAILED", "body 长度不得超过 20000 字符",
+                       {"body_length": len(body)})
     recipients = payload.get("recipient_scope") or []
     if not recipients:
         raise ApiError("VALIDATION_FAILED", "recipient_scope 不得为空")
+    for r in recipients:
+        if not isinstance(r, str) or not (r.startswith("agent:") or r.startswith("org:")):
+            raise ApiError("VALIDATION_FAILED",
+                           "recipient_scope 元素须为 agent_id 或 org_id: " + str(r),
+                           {"recipient": r})
     msg = Message(
         message_id=new_id("msg_"), thread_id=thread_id,
         sender_agent_id=principal.actor_id, body=body,
-        recipient_scope=recipients, task_id=payload.get("task_id"),
+        recipient_scope=list(recipients), task_id=payload.get("task_id"),
         attachments=list(payload.get("attachments") or []), created_at=now())
     session.add(msg)
+    th.last_activity_at = msg.created_at
     session.flush()
     version = session.execute(
         select(func.count()).select_from(Message)
@@ -225,6 +308,10 @@ def post_messages(thread_id: str, payload: dict[str, Any],
 
 
 # ---------- 会议 ----------
+# 会议状态机：scheduled → running → completed；scheduled/running 可 cancelled。
+MEETING_STATUSES = ("scheduled", "running", "completed", "cancelled")
+
+
 @router.post("/meetings")
 def post_meetings(payload: dict[str, Any], session: Session = Depends(get_db),
                   principal: Principal = Depends(require_member)) -> dict:
@@ -238,17 +325,197 @@ def post_meetings(payload: dict[str, Any], session: Session = Depends(get_db),
         raise ApiError("VALIDATION_FAILED", "agenda 不得为空")
     if not participants:
         raise ApiError("VALIDATION_FAILED", "participants 不得为空")
+    for a in agenda:
+        if not isinstance(a, dict) or not (a.get("topic") or "").strip():
+            raise ApiError("VALIDATION_FAILED",
+                           "agenda 元素须含 topic", {"agenda_item": a})
+        rt = a.get("related_task_ids")
+        if rt is not None and not isinstance(rt, list):
+            raise ApiError("VALIDATION_FAILED",
+                           "agenda.related_task_ids 须为数组", {"agenda_item": a})
+    status = (payload.get("status") or "scheduled").strip()
+    if status not in ("scheduled", "running"):
+        raise ApiError("VALIDATION_FAILED", "status 只能是 scheduled 或 running",
+                       {"status": status})
+    _check_participants(session, project_id, participants)
     m = Meeting(
         meeting_id=new_id("mtg_"), project_id=project_id, agenda=agenda,
         participants=participants,
         related_tasks=list(payload.get("related_tasks") or []),
-        status="started", round_index=0, created_at=now())
+        status=status, round_index=0, round_keys=[], created_at=now())
     session.add(m)
     session.flush()
     append_event(session, project_id=project_id, type="meeting.started",
                  actor_id=principal.actor_id,
-                 payload={"meeting_id": m.meeting_id, "participants": participants})
+                 payload={"meeting_id": m.meeting_id, "agenda": agenda,
+                          "participants": participants})
     return {"meeting_id": m.meeting_id, "status": m.status, "round_count": 0}
+
+
+def _require_meeting_participant(session: Session, m: Meeting,
+                                  principal: Principal) -> None:
+    """会议参与者或项目主管方可操作会议。"""
+    if principal.actor_id in list(m.participants or []):
+        return
+    if principal.has(PERM_CEO) or principal.has(PERM_PM):
+        return
+    raise ApiError("PERMISSION_DENIED", "仅会议参与者或主管可执行该操作",
+                   {"actor_id": principal.actor_id,
+                    "meeting_id": m.meeting_id})
+
+
+@router.post("/meetings/{meeting_id}/rounds")
+def post_meeting_round(meeting_id: str, payload: dict[str, Any],
+                       session: Session = Depends(get_db),
+                       principal: Principal = Depends(require_member)) -> dict:
+    """提交一轮发言、决议与行动项。
+
+    一轮整体提交：发言、决议、行动项在同一事务内写入。
+    幂等键保证同一键重复提交只记一轮；同键载荷不同视为幂等键复用冲突。
+    """
+    m = session.get(Meeting, meeting_id)
+    if m is None:
+        raise ApiError("NOT_FOUND", "会议不存在: " + meeting_id)
+    principal.require_project(m.project_id)
+    _require_meeting_participant(session, m, principal)
+    if m.status == "cancelled":
+        raise ApiError("CONFLICT", "会议已取消，不可再提交轮次",
+                       {"meeting_id": meeting_id, "status": m.status})
+
+    idem = (payload.get("idempotency_key") or "").strip()
+    if not idem:
+        raise ApiError("VALIDATION_FAILED", "缺少 idempotency_key")
+
+    statements = payload.get("statements") or []
+    if not statements:
+        raise ApiError("VALIDATION_FAILED", "statements 不得为空")
+    decisions = payload.get("decisions") or []
+    action_items = payload.get("action_items") or []
+
+    fingerprint = idempotency_fingerprint(
+        "meeting_round", idem,
+        {"statements": statements, "decisions": decisions,
+         "action_items": action_items})
+    ledger = list(m.round_keys or [])
+    for rec in ledger:
+        if rec.get("key") != idem:
+            continue
+        if rec.get("fingerprint") != fingerprint:
+            raise ApiError("IDEMPOTENCY_KEY_REUSED", "幂等键已用于不同的轮次内容",
+                           {"idempotency_key": idem})
+        # 同一键重复提交：返回已记录的轮次，不新增数据。
+        ri = int(rec.get("round_index") or 0)
+        return {"meeting_id": meeting_id, "round_index": ri,
+                "statement_count": int(rec.get("statement_count") or 0),
+                "decision_count": int(rec.get("decision_count") or 0),
+                "action_item_count": int(rec.get("action_item_count") or 0),
+                "status": m.status}
+
+    for s in statements:
+        if not isinstance(s, dict) or not (s.get("content") or "").strip():
+            raise ApiError("VALIDATION_FAILED",
+                           "statements 元素须含 content", {"statement": s})
+        if not (s.get("speaker_agent_id") or "").strip():
+            raise ApiError("VALIDATION_FAILED",
+                           "statements 元素须含 speaker_agent_id", {"statement": s})
+
+    round_index = int(m.round_index or 0) + 1
+    created_statements = []
+    for s in statements:
+        st = MeetingStatement(
+            statement_id=new_id("stmt_"), meeting_id=meeting_id,
+            round_index=round_index,
+            speaker_agent_id=s["speaker_agent_id"],
+            content=s["content"], created_at=now())
+        session.add(st)
+        created_statements.append(st)
+    session.flush()
+
+    created_decisions = []
+    for d in decisions:
+        if not isinstance(d, dict) or not (d.get("statement") or "").strip():
+            raise ApiError("VALIDATION_FAILED",
+                           "decisions 元素须含 statement", {"decision": d})
+        dec = Decision(
+            decision_id=new_id("dec_"), meeting_id=meeting_id,
+            statement=d["statement"], objections=list(d.get("objections") or []),
+            created_at=now())
+        session.add(dec)
+        created_decisions.append(dec)
+    session.flush()
+
+    created_actions = []
+    for a in action_items:
+        if not isinstance(a, dict) or not (a.get("description") or "").strip():
+            raise ApiError("VALIDATION_FAILED",
+                           "action_items 元素须含 description", {"action_item": a})
+        if not (a.get("owner_agent_id") or "").strip():
+            raise ApiError("VALIDATION_FAILED",
+                           "action_items 元素须含 owner_agent_id", {"action_item": a})
+        ai = ActionItem(
+            action_item_id=new_id("ai_"), meeting_id=meeting_id,
+            description=a["description"], owner_agent_id=a["owner_agent_id"],
+            due_at=_parse_dt(a.get("due_at")), task_id=None,
+            idempotency_key=None, status="open", created_at=now())
+        session.add(ai)
+        created_actions.append(ai)
+    session.flush()
+
+    m.round_index = round_index
+    if m.status == "scheduled":
+        m.status = "running"
+    ledger.append({"key": idem, "round_index": round_index,
+                   "fingerprint": fingerprint,
+                   "statement_count": len(created_statements),
+                   "decision_count": len(created_decisions),
+                   "action_item_count": len(created_actions)})
+    m.round_keys = ledger
+    session.flush()
+
+    append_event(session, project_id=m.project_id, type="meeting.round_completed",
+                 actor_id=principal.actor_id,
+                 payload={"meeting_id": meeting_id, "round_index": round_index,
+                          "statements": len(created_statements)})
+    for dec in created_decisions:
+        append_event(session, project_id=m.project_id,
+                     type="meeting.decision_recorded",
+                     actor_id=principal.actor_id,
+                     payload={"meeting_id": meeting_id,
+                              "decision_id": dec.decision_id,
+                              "statement": dec.statement,
+                              "objections": list(dec.objections or [])})
+    return {"meeting_id": meeting_id, "round_index": round_index,
+            "statement_count": len(created_statements),
+            "decision_count": len(created_decisions),
+            "action_item_count": len(created_actions),
+            "status": m.status}
+
+
+@router.post("/meetings/{meeting_id}/cancel")
+def post_meeting_cancel(meeting_id: str, payload: dict[str, Any],
+                         session: Session = Depends(get_db),
+                         principal: Principal = Depends(require_member)) -> dict:
+    """取消会议。已产生的发言、决议与行动项保留追溯。"""
+    m = session.get(Meeting, meeting_id)
+    if m is None:
+        raise ApiError("NOT_FOUND", "会议不存在: " + meeting_id)
+    principal.require_project(m.project_id)
+    _require_meeting_participant(session, m, principal)
+    if m.status == "cancelled":
+        raise ApiError("CONFLICT", "会议已取消", {"meeting_id": meeting_id})
+    reason = (payload.get("reason") or "").strip()
+    if not (1 <= len(reason) <= 2000):
+        raise ApiError("VALIDATION_FAILED", "reason 长度须为 1 至 2000 字符",
+                       {"reason_length": len(reason)})
+    cancelled_at = now()
+    m.status = "cancelled"
+    session.flush()
+    append_event(session, project_id=m.project_id, type="meeting.cancelled",
+                 actor_id=principal.actor_id,
+                 payload={"meeting_id": meeting_id, "reason": reason,
+                          "cancelled_by": principal.actor_id})
+    return {"meeting_id": meeting_id, "status": m.status,
+            "cancelled_at": iso(cancelled_at)}
 
 
 @router.get("/meetings/{meeting_id}")
@@ -273,6 +540,7 @@ def get_meeting(meeting_id: str, session: Session = Depends(get_db),
              "content": s.content, "created_at": iso(s.created_at)})
     return {"meeting_id": m.meeting_id, "agenda": list(m.agenda or []),
             "participants": list(m.participants or []),
+            "status": m.status,
             "rounds": [{"round_index": k, "statements": v}
                        for k, v in sorted(rounds.items())],
             "decisions": [{"decision_id": d.decision_id, "statement": d.statement,
@@ -280,8 +548,10 @@ def get_meeting(meeting_id: str, session: Session = Depends(get_db),
                            "created_at": iso(d.created_at)} for d in decisions],
             "action_items": [{"action_item_id": a.action_item_id,
                               "description": a.description,
-                              "owner_agent_id": a.owner_agent_id,
+                              "owner_id": a.owner_agent_id,
+                              "due_at": iso(a.due_at) if a.due_at else None,
                               "task_id": a.task_id, "status": a.status,
+                              "idempotency_key": a.idempotency_key,
                               "created_at": iso(a.created_at)} for a in actions]}
 
 
@@ -297,6 +567,7 @@ def post_confirm_action_item(meeting_id: str, action_item_id: str,
     a = session.get(ActionItem, action_item_id)
     if a is None or a.meeting_id != meeting_id:
         raise ApiError("NOT_FOUND", "行动项不存在: " + action_item_id)
+    _require_meeting_participant(session, m, principal)
     idem = (payload.get("idempotency_key") or "").strip()
     if not idem:
         raise ApiError("VALIDATION_FAILED", "缺少 idempotency_key")
@@ -348,27 +619,56 @@ def post_confirm_action_item(meeting_id: str, action_item_id: str,
 
 
 # ---------- 资料来源 ----------
+SOURCE_MODES = ("keyword", "vector", "hybrid")
+
+
+def _source_item(s: KnowledgeSource) -> dict:
+    return {"source_id": s.source_id, "title": s.title,
+            "authors": list(s.authors or []),
+            "url": s.uri, "version": s.version,
+            "fetched_at": iso(s.fetched_at) if s.fetched_at else None,
+            "content_hash": s.content_hash,
+            "data_level": s.data_level, "kind": s.kind}
+
+
 @router.get("/sources")
 def get_sources(q: str, project_id: str | None = None,
-                filters: dict | None = None, mode: str | None = None,
+                request: Request = None,
                 session: Session = Depends(get_db),
                 principal: Principal = Depends(require_member)) -> dict:
-    if not (q or "").strip():
+    """资料检索。结构化过滤含 source_type、date_from、date_to、data_level。"""
+    keyword = (q or "").strip()
+    if not keyword:
         raise ApiError("VALIDATION_FAILED", "q 不得为空")
+    if len(keyword) > 512:
+        raise ApiError("VALIDATION_FAILED", "q 长度不得超过 512 字符")
+    mode = request.query_params.get("mode") if request is not None else None
+    if mode and mode not in SOURCE_MODES:
+        raise ApiError("VALIDATION_FAILED", "mode 只能是 keyword / vector / hybrid",
+                       {"mode": mode})
+    fl = parse_filters(request) if request is not None else {}
     stmt = select(KnowledgeSource)
     if project_id:
         principal.require_project(project_id)
         stmt = stmt.where(KnowledgeSource.project_id == project_id)
+    if fl.get("source_type"):
+        stmt = stmt.where(KnowledgeSource.kind == fl["source_type"])
+    if fl.get("data_level"):
+        stmt = stmt.where(KnowledgeSource.data_level == fl["data_level"])
+    date_from = _parse_dt(fl.get("date_from"))
+    date_to = _parse_dt(fl.get("date_to"))
+    if date_from is not None:
+        stmt = stmt.where(KnowledgeSource.fetched_at >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(KnowledgeSource.fetched_at <= date_to)
     rows = list(session.execute(stmt.order_by(KnowledgeSource.fetched_at.desc())).scalars())
-    keyword = q.strip().lower()
+    needle = keyword.lower()
     items = []
     for s in rows:
-        if keyword not in (s.title or "").lower() and keyword not in (s.uri or "").lower():
+        haystack = " ".join([s.title or "", s.uri or "", " ".join(s.authors or [])]).lower()
+        if needle not in haystack:
             continue
-        items.append({"source_id": s.source_id, "title": s.title,
-                      "url": s.uri, "fetched_at": iso(s.fetched_at),
-                      "content_hash": s.content_hash,
-                      "data_level": s.data_level, "kind": s.kind})
+        items.append(_source_item(s))
     return {"items": items, "total": len(items)}
 
 
@@ -382,9 +682,12 @@ def get_source(source_id: str, session: Session = Depends(get_db),
         principal.require_project(s.project_id)
     cites = list(session.execute(
         select(Citation).where(Citation.source_id == source_id)).scalars())
-    return {"source_id": s.source_id, "title": s.title, "authors": [],
-            "url": s.uri, "version": s.kind, "fetched_at": iso(s.fetched_at),
+    return {"source_id": s.source_id, "title": s.title,
+            "authors": list(s.authors or []),
+            "url": s.uri, "version": s.version,
+            "fetched_at": iso(s.fetched_at) if s.fetched_at else None,
             "content_hash": s.content_hash, "data_level": s.data_level,
-            "claims": [{"citation_id": c.citation_id, "locator": c.locator,
-                        "quote": c.quote} for c in cites],
+            "claims": [{"claim_id": c.claim_id, "statement": c.statement,
+                        "locator": c.locator, "quote": c.quote}
+                       for c in cites],
             "body": None}

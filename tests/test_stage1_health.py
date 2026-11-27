@@ -21,8 +21,8 @@ def test_contract_health(client):
     resp = client.get("/healthz/contract")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["endpoints"] == 81
-    assert data["events"] == 49
+    assert data["endpoints"] == 84
+    assert data["events"] == 50
     assert data["errors"] == 35
 
 

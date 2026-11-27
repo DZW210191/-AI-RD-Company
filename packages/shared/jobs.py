@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from packages.db.models import Artifact, ArtifactVersion, Evidence, Job, JobLease, Run
 from packages.shared.core import iso, new_id, now
 from packages.shared.errors import ApiError
-from packages.shared.events import append_event
+from packages.shared.events import append_event, resolve_event_project
 from packages.shared.state_machine import JOB_TRANSITIONS, TransitionError, check_transition
 
 # 租约时长上限与默认值由 core.settings 提供，此处为兜底。
@@ -170,7 +170,7 @@ def lease_job(session: Session, job_id: str, worker_id: str,
     session.add(run)
     session.flush()
 
-    append_event(session, project_id=t.project_id if t is not None else "p_unknown",
+    append_event(session, project_id=resolve_event_project(session, t.project_id if t is not None else None),
                  type="run.started",
                  actor_id="service:" + worker_id,
                  payload={"run_id": run.run_id, "task_id": job.task_id,

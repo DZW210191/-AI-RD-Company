@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from packages.db.models import Event, Outbox
 from packages.shared.core import new_event_id, new_id, now
+from packages.shared.errors import ApiError
 
 
 def next_seq(session: Session, project_id: str) -> int:
@@ -86,3 +87,73 @@ def event_payload_fields(event_type: str) -> tuple[str, ...]:
         if e.type == event_type:
             return e.payload
     return ()
+
+
+def resolve_event_project(session: Session, *candidates: str | None) -> str:
+    """为事件挑选一个真实存在的事件项目。
+
+    事件表的 project_id 非空且带外键，(project_id, seq) 在项目内唯一，
+    因此跨项目事件必须挂在一个真实项目下。候选按顺序取第一个真实项目；
+    都没有时退回平台保留项目，由其承载跨项目事件。
+    """
+    from packages.db.models import Project
+
+    for cid in candidates:
+        if cid and session.get(Project, cid) is not None:
+            return cid
+
+    from packages.shared.projects import ensure_platform_project
+
+    return ensure_platform_project(session).project_id
+
+
+# 事件类型前缀 → 实体类型。契约 GET /v1/projects/{id}/timeline 的
+# entity_type 取 task、run、meeting、memory、release，其余前缀按域命名。
+ENTITY_TYPE_BY_PREFIX = {
+    "task": "task",
+    "run": "run",
+    "evidence": "run",
+    "artifact": "release",
+    "meeting": "meeting",
+    "agent.model": "model",
+    "agent.memory": "memory",
+    "release": "release",
+    "scheduler": "task",
+}
+
+# 实体标识在事件载荷中的字段名，按优先级排列。
+ENTITY_ID_KEYS = (
+    "task_id", "run_id", "meeting_id", "release_id", "entry_id",
+    "job_id", "requirement_version_id", "direction_id", "agent_id",
+    "artifact_version_id", "action_item_id", "tool_id", "lab_id",
+)
+
+
+def event_entity_type(event_type: str) -> str:
+    """事件类型 → 实体类型。未登记的前缀取其首段命名。"""
+    for prefix, entity in ENTITY_TYPE_BY_PREFIX.items():
+        if event_type.startswith(prefix + "."):
+            return entity
+    return event_type.split(".", 1)[0]
+
+
+def event_entity_id(event_type: str, payload: dict[str, Any] | None) -> str | None:
+    """事件载荷 → 实体标识。取不到时返回 None。"""
+    pl = payload or {}
+    for key in ENTITY_ID_KEYS:
+        val = pl.get(key)
+        if isinstance(val, str) and val:
+            return val
+    return None
+
+
+def event_summary(event_type: str, payload: dict[str, Any] | None) -> str:
+    """事件摘要。优先取载荷中的人读字段，其次退回事件类型。"""
+    pl = payload or {}
+    for key in ("summary", "title", "statement", "reason", "tool_id",
+                "decision", "status", "kind", "action"):
+        val = pl.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    return event_type
+

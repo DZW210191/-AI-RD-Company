@@ -35,6 +35,12 @@ from packages.shared.state_machine import (
 
 ORG_ID = "org_1"
 
+# 平台保留项目：跨项目事件（跨项目记忆、平台级模型调用）的归属锚点。
+# 事件表的 project_id 非空且带外键，(project_id, seq) 在项目内唯一，
+# 因此跨项目事件需要一个真实项目承载，而不是空值或占位串。
+# 该项目不参与业务列表展示，也不作为交付对象。
+PLATFORM_PROJECT_ID = "p_platform"
+
 # 项目默认成员：项目经理、通信工程师、独立复核人。
 DEFAULT_MEMBERS = [
     ("agent:pm", "role_pm"),
@@ -77,6 +83,35 @@ def create_project(session: Session, *, name: str, domain: str, target_os: str,
                  actor_id=created_by,
                  payload={"project_id": project.project_id, "name": name,
                           "domain": domain, "budget": budget})
+    return project
+
+
+def ensure_platform_project(session: Session) -> Project:
+    """确保平台保留项目存在。
+
+    跨项目记忆与平台级模型调用产生的事件不属于任何业务项目，
+    但事件表的 project_id 非空且带外键，必须挂在一个真实项目下。
+    该项目不对外展示，只作为跨项目事件的归属锚点。
+    """
+    project = session.get(Project, PLATFORM_PROJECT_ID)
+    if project is not None:
+        return project
+    project = Project(
+        project_id=PLATFORM_PROJECT_ID,
+        name="平台保留项目（跨项目事件归属）",
+        domain="跨学科",
+        target_os="platform",
+        status="planning",
+        budget_amount=0,
+        budget_used=0,
+        owner_org_id=ORG_ID,
+        revision=1,
+        created_by="service:scheduler",
+        created_at=now(),
+        updated_at=now(),
+    )
+    session.add(project)
+    session.flush()
     return project
 
 

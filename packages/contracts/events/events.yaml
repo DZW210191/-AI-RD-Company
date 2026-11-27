@@ -1,6 +1,6 @@
 version: 1
 source: AI-RD-Company-Development-Kit/06-api-and-event-contract.docx
-count: 49
+count: 50
 events:
 - type: project.created
   trigger: 项目建立
@@ -191,6 +191,12 @@ events:
   - action_item_id
   - task_id
   - idempotency_key
+- type: meeting.cancelled
+  trigger: 会议取消
+  payload:
+  - meeting_id
+  - reason
+  - cancelled_by
 - type: agent.model_invoked
   trigger: 模型调用完成
   payload:

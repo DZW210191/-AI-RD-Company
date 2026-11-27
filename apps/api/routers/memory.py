@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Request
 
 from ._contract import contract_router
 from sqlalchemy import select
@@ -31,6 +31,7 @@ from packages.shared.permissions import Principal
 from ._deps import (
     assert_self_or_supervisor,
     limit_of,
+    parse_filters,
     require_member,
 )
 
@@ -115,17 +116,30 @@ def post_agent_memory(agent_id: str, payload: dict[str, Any],
 def search_agent_memory(agent_id: str, q: str, scope: str | None = None,
                         kind: str | None = None, status: str | None = None,
                         project_id: str | None = None,
-                        filters: dict | None = None, limit: int | None = None,
+                        request: Request = None,
+                        limit: int | None = None,
                         session: Session = Depends(get_db),
                         principal: Principal = Depends(require_member)) -> dict:
-    """召回记忆条目。结构化过滤 → 混合打分 → 截断。"""
+    """召回记忆条目。结构化过滤 → 混合打分 → 截断。
+
+    filters 含 source_ref、sensitivity、created_after、created_before；
+    时间过滤按 ISO 时间串解析。
+    """
     assert_self_or_supervisor(principal, agent_id)
-    if not (q or "").strip():
+    keyword = (q or "").strip()
+    if not keyword:
         raise ApiError("VALIDATION_FAILED", "q 不得为空")
+    if len(keyword) > 512:
+        raise ApiError("VALIDATION_FAILED", "q 长度不得超过 512 字符",
+                       {"q_length": len(keyword)})
     lim = limit_of(limit, default=20, maximum=100)
+    fl = parse_filters(request) if request is not None else {}
+    for key in ("created_after", "created_before"):
+        if fl.get(key) is not None:
+            fl[key] = _parse_dt(fl[key])
     hits, total, truncated = search_entries(
-        session, agent_id, q, scope=scope, kind=kind, status=status,
-        project_id=project_id, filters=filters, limit=lim)
+        session, agent_id, keyword, scope=scope, kind=kind, status=status,
+        project_id=project_id, filters=fl, limit=lim)
     return {"items": [_entry_item(session, e, score) for e, score in hits],
             "total": total, "truncated": truncated}
 
@@ -177,15 +191,30 @@ def post_memory_retract(entry_id: str, payload: dict[str, Any],
 @router.get("/knowledge/sources")
 def get_knowledge_sources(q: str, project_id: str | None = None,
                            source_ref: str | None = None,
-                           filters: dict | None = None, mode: str | None = None,
+                           request: Request = None,
+                           mode: str | None = None,
                            session: Session = Depends(get_db),
                            principal: Principal = Depends(require_member)) -> dict:
-    """共享知识库检索。跨项目默认不共享，须显式限定 project_id。"""
-    if not (q or "").strip():
+    """共享知识库检索。跨项目默认不共享，须显式限定 project_id。
+
+    过滤条件：source_type（web/internal/upload）、data_level、confidence。
+    confidence 为条目置信度下界，取 0 至 1。
+    """
+    keyword = (q or "").strip()
+    if not keyword:
         raise ApiError("VALIDATION_FAILED", "q 不得为空")
+    if len(keyword) > 512:
+        raise ApiError("VALIDATION_FAILED", "q 长度不得超过 512 字符",
+                       {"q_length": len(keyword)})
+    if mode is None and request is not None:
+        mode = request.query_params.get("mode")
     if mode and mode not in ("keyword", "vector", "hybrid"):
         raise ApiError("VALIDATION_FAILED", "mode 只能是 keyword / vector / hybrid",
                        {"mode": mode})
+    if mode == "vector":
+        raise ApiError("VALIDATION_FAILED", "向量索引未启用，仅支持 keyword 与 hybrid",
+                       {"mode": mode})
+
     stmt = select(KnowledgeSource)
     if project_id:
         principal.require_project(project_id)
@@ -193,8 +222,25 @@ def get_knowledge_sources(q: str, project_id: str | None = None,
     else:
         stmt = stmt.where(KnowledgeSource.project_id.is_(None))
     rows = list(session.execute(stmt).scalars())
-    fl = filters or {}
-    keyword = q.strip().lower()
+
+    fl = parse_filters(request) if request is not None else {}
+    for key in ("source_type", "data_level"):
+        if fl.get(key) is not None and not isinstance(fl[key], str):
+            raise ApiError("VALIDATION_FAILED", "filters.%s 须为字符串" % key,
+                           {"filters": fl})
+    min_conf = fl.get("confidence")
+    if min_conf is not None:
+        try:
+            min_conf = float(min_conf)
+        except (TypeError, ValueError):
+            raise ApiError("VALIDATION_FAILED", "filters.confidence 须为数值",
+                           {"filters": fl})
+        if not 0.0 <= min_conf <= 1.0:
+            raise ApiError("VALIDATION_FAILED", "filters.confidence 须在 0 至 1 之间",
+                           {"confidence": min_conf})
+
+    claims_by_source = _claims_by_source(session, [s.source_id for s in rows])
+    terms = [t for t in keyword.lower().split() if t]
     items = []
     for s in rows:
         if source_ref and s.uri != source_ref and s.storage_ref != source_ref:
@@ -203,11 +249,35 @@ def get_knowledge_sources(q: str, project_id: str | None = None,
             continue
         if fl.get("data_level") and s.data_level != fl["data_level"]:
             continue
-        if keyword and keyword not in (s.title or "").lower():
+        confidence = float(s.confidence or 0.0)
+        if min_conf is not None and confidence < min_conf:
+            continue
+        hay = " ".join([
+            s.title or "", s.uri or "", s.storage_ref or "",
+            " ".join(str(a) for a in (s.authors or [])),
+            " ".join(str(c) for c in claims_by_source.get(s.source_id, [])),
+        ]).lower()
+        if terms and not any(t in hay for t in terms):
             continue
         items.append({"entry_id": s.source_id, "claim": s.title,
-                      "source_refs": [{"ref": s.uri or s.storage_ref,
+                      "source_refs": [{"ref": s.uri or s.storage_ref or "",
                                        "type": "source"}],
-                      "confidence": 1.0, "data_level": s.data_level,
+                      "confidence": round(confidence, 4),
+                      "data_level": s.data_level,
                       "updated_at": iso(s.fetched_at or s.created_at)})
     return {"items": items, "total": len(items)}
+
+
+def _claims_by_source(session: Session, source_ids: list[str]
+                      ) -> dict[str, list[str]]:
+    """资料 → 其引用主张正文。hybrid 检索用主张正文补齐关键词面。"""
+    from packages.db.models import Citation
+
+    out: dict[str, list[str]] = {}
+    if not source_ids:
+        return out
+    for c in session.execute(
+            select(Citation).where(Citation.source_id.in_(source_ids))).scalars():
+        if c.statement:
+            out.setdefault(c.source_id, []).append(c.statement)
+    return out

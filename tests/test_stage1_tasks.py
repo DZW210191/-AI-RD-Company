@@ -151,7 +151,7 @@ def test_meeting_action_item_idempotency_key(client):
     make_requirement(client, pid, PM, marker="MTG")
     resp = client.post("/api/v1/meetings", headers=as_(PM), json={
         "project_id": pid, "title": "周会", "participants": [PM, COMM],
-        "agenda": ["进度"],
+        "agenda": [{"topic": "进度"}],
     })
     assert resp.status_code == 200, resp.text
     mid = resp.json()["meeting_id"]

@@ -30,9 +30,16 @@ from packages.db.session import get_db
 from packages.shared.audit import record_audit
 from packages.shared.core import iso, now
 from packages.shared.errors import ApiError
-from packages.shared.events import current_cursor, read_events
+from packages.shared.events import (
+    current_cursor,
+    event_entity_id,
+    event_entity_type,
+    event_summary,
+    read_events,
+)
 from packages.shared.permissions import PERM_CEO, Principal
 from packages.shared.projects import (
+    PLATFORM_PROJECT_ID,
     change_project_status,
     create_project,
     get_project,
@@ -85,7 +92,7 @@ def get_projects(status: str | None = None, owner_org: str | None = None,
                  principal: Principal = Depends(require_member)) -> dict:
     lim = limit_of(limit)
     offset = int(decode_cursor(cursor).get("offset", 0))
-    stmt = select(Project)
+    stmt = select(Project).where(Project.project_id != PLATFORM_PROJECT_ID)
     if status:
         stmt = stmt.where(Project.status == status)
     if owner_org:
@@ -395,6 +402,8 @@ def get_timeline(project_id: str, cursor: str | None = None,
                  entity_type: str | None = None, actor_id: str | None = None,
                  session: Session = Depends(get_db),
                  principal: Principal = Depends(require_member)) -> dict:
+    """项目时间线。条目含 occurred_at、entity_type、entity_id、summary、
+    actor_id、ref。entity_type 缺省时按事件类型推导。"""
     principal.require_project(project_id)
     offset = int(decode_cursor(cursor).get("offset", 0))
     stmt = select(Event).where(Event.project_id == project_id)
@@ -405,10 +414,20 @@ def get_timeline(project_id: str, cursor: str | None = None,
     rows = list(session.execute(
         stmt.order_by(Event.seq.desc()).offset(offset).limit(100)
     ).scalars())
-    items = [{"event_id": e.event_id, "seq": e.seq, "type": e.type,
-              "entity_type": entity_type or "project",
-              "actor_id": e.actor_id, "payload": e.payload,
-              "created_at": iso(e.created_at)} for e in rows]
+    items = []
+    for e in rows:
+        etype = event_entity_type(e.type)
+        if entity_type and etype != entity_type:
+            continue
+        items.append({"occurred_at": iso(e.created_at),
+                      "entity_type": etype,
+                      "entity_id": event_entity_id(e.type, e.payload),
+                      "summary": event_summary(e.type, e.payload),
+                      "actor_id": e.actor_id,
+                      "ref": {"event_id": e.event_id, "seq": e.seq,
+                              "type": e.type},
+                      "event_id": e.event_id, "seq": e.seq, "type": e.type,
+                      "payload": e.payload})
     return {"items": items, "total": int(total),
             "meta": {"next_cursor": encode_cursor({"offset": offset + len(rows)})}}
 

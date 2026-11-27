@@ -16,6 +16,12 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
+def _now_utc():
+    import datetime
+
+    return datetime.datetime.now(tz=datetime.timezone.utc)
+
+
 class Base(DeclarativeBase):
     """所有模型的基类。"""
 
@@ -178,9 +184,9 @@ class Project(Base):
     """target_os | text | 目标操作系统及版本"""
     status = Column(Text, nullable=False, default='planning')
     """status | text | planning、scheduled、integration、pending_signoff、signed、archived"""
-    budget_amount = Column(Numeric(18, 6), nullable=False, default='0')
+    budget_amount = Column(Numeric(18, 6), nullable=False, default=0.0)
     """budget_amount | numeric(18,6) | 预算额度"""
-    budget_used = Column(Numeric(18, 6), nullable=False, default='0')
+    budget_used = Column(Numeric(18, 6), nullable=False, default=0.0)
     """budget_used | numeric(18,6) | 已用额度"""
     deadline = Column(DateTime(timezone=True), nullable=True)
     """deadline | timestamptz | 截止时间"""
@@ -228,7 +234,7 @@ class Direction(Base):
     """instruction_digest | text | 指令正文摘要"""
     instruction_ref = Column(Text, nullable=False)
     """instruction_ref | text | 指令正文存储引用"""
-    attachment_ids = Column(JSON, nullable=False, default='空数组')
+    attachment_ids = Column(JSON, nullable=False, default=list)
     """attachment_ids | text[] | 附件标识集合"""
     target_os = Column(Text, nullable=False)
     """target_os | text | 目标操作系统及版本"""
@@ -368,15 +374,15 @@ class Task(Base):
     """status | text | draft、blocked、ready、queued、running、submitted、rework、accepted"""
     priority = Column(Integer, nullable=False, default=100)
     """priority | integer | 优先级，数值小者优先"""
-    inputs = Column(JSON, nullable=False, default='空对象')
+    inputs = Column(JSON, nullable=False, default=dict)
     """inputs | jsonb | 输入引用清单"""
-    outputs = Column(JSON, nullable=False, default='空对象')
+    outputs = Column(JSON, nullable=False, default=dict)
     """outputs | jsonb | 期望输出清单"""
-    required_capabilities = Column(JSON, nullable=False, default='空数组')
+    required_capabilities = Column(JSON, nullable=False, default=list)
     """required_capabilities | text[] | 所需能力集合，调度硬过滤依据"""
-    allowed_tools = Column(JSON, nullable=False, default='空数组')
+    allowed_tools = Column(JSON, nullable=False, default=list)
     """allowed_tools | text[] | 允许使用的工具集合"""
-    allowed_data_levels = Column(JSON, nullable=False, default='空数组')
+    allowed_data_levels = Column(JSON, nullable=False, default=list)
     """allowed_data_levels | text[] | 允许的数据等级集合"""
     review_only = Column(Boolean, nullable=False, default=False)
     """review_only | boolean | 是否为独立复核任务，独立性约束的判定依据"""
@@ -480,7 +486,7 @@ class Tool(Base):
     """input_schema | jsonb | 输入字段定义"""
     output_schema = Column(JSON, nullable=False)
     """output_schema | jsonb | 输出字段定义"""
-    artifact_types = Column(JSON, nullable=False, default='空数组')
+    artifact_types = Column(JSON, nullable=False, default=list)
     """artifact_types | text[] | 可产生产物类型"""
     resource_limits = Column(JSON, nullable=False)
     """resource_limits | jsonb | cpu、memory_mb、timeout_seconds"""
@@ -595,7 +601,7 @@ class LabCapability(Base):
     """outputs | jsonb | 支持的输出"""
     validation_method = Column(Text, nullable=False)
     """validation_method | text | 验证方式"""
-    linked_tool_ids = Column(JSON, nullable=False, default='空数组')
+    linked_tool_ids = Column(JSON, nullable=False, default=list)
     """linked_tool_ids | text[] | 关联工具条目，指向 12 登记册"""
     availability = Column(Text, nullable=False)
     """availability | text | available、pending 或 blocked"""
@@ -656,7 +662,7 @@ class Job(Base):
     """required_tool_version | text | 所需工具版本"""
     max_attempts = Column(Integer, nullable=False, default=3)
     """max_attempts | integer | 最大尝试次数"""
-    not_before = Column(DateTime(timezone=True), nullable=False, default='now')
+    not_before = Column(DateTime(timezone=True), nullable=False, default=_now_utc)
     """not_before | timestamptz | 最早可领取时间，退避用"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 创建时间"""
@@ -726,11 +732,11 @@ class Run(Base):
     """failure_reason | text | 失败原因"""
     retryable = Column(Boolean, nullable=True)
     """retryable | boolean | 是否可重试"""
-    output_refs = Column(JSON, nullable=False, default='空数组')
+    output_refs = Column(JSON, nullable=False, default=list)
     """output_refs | jsonb | 输出产物引用"""
     logs_ref = Column(Text, nullable=True)
     """logs_ref | text | 日志存储引用"""
-    validation_results = Column(JSON, nullable=False, default='空数组')
+    validation_results = Column(JSON, nullable=False, default=list)
     """validation_results | jsonb | 工具自校验结果"""
     duration_ms = Column(Integer, nullable=True)
     """duration_ms | integer | 执行时长毫秒"""
@@ -846,7 +852,7 @@ class TestResult(Base):
     """status | text | accepted、rework 或 blocked"""
     tolerance_applied = Column(Text, nullable=True)
     """tolerance_applied | text | 实际应用的容差项"""
-    evidence_ids = Column(JSON, nullable=False, default='空数组')
+    evidence_ids = Column(JSON, nullable=False, default=list)
     """evidence_ids | text[] | 证据引用集合"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 创建时间"""
@@ -873,7 +879,7 @@ class Review(Base):
     """results | jsonb | 逐项验收结果"""
     artifact_versions = Column(JSON, nullable=False)
     """artifact_versions | jsonb | 被核验的产物版本引用"""
-    next_actions = Column(JSON, nullable=False, default='空数组')
+    next_actions = Column(JSON, nullable=False, default=list)
     """next_actions | jsonb | 后续动作"""
     independence_env_digest = Column(Text, nullable=True)
     """independence_env_digest | text | 复算环境摘要，用于证明异环境"""
@@ -898,7 +904,7 @@ class Approval(Base):
     """target_id | text | 审批对象标识"""
     change_summary = Column(Text, nullable=False)
     """change_summary | text | 变更摘要"""
-    affected_criterion_ids = Column(JSON, nullable=False, default='空数组')
+    affected_criterion_ids = Column(JSON, nullable=False, default=list)
     """affected_criterion_ids | text[] | 受影响验收条件"""
     status = Column(Text, nullable=False)
     """status | text | pending、approved 或 rejected"""
@@ -976,7 +982,7 @@ class Signoff(Base):
     """reason | text | 理由"""
     signer_agent_id = Column(Text, ForeignKey("agent.agent_id"), nullable=False)
     """signer_agent_id | text | 签收人"""
-    required_changes = Column(JSON, nullable=False, default='空数组')
+    required_changes = Column(JSON, nullable=False, default=list)
     """required_changes | jsonb | 退回时的必改项"""
     signed_at = Column(DateTime(timezone=True), nullable=False)
     """signed_at | timestamptz | 签收时间"""
@@ -1052,7 +1058,7 @@ class AuditEntry(Base):
     """subject_type | text | 对象类型"""
     subject_id = Column(Text, nullable=False)
     """subject_id | text | 对象标识"""
-    detail = Column(JSON, nullable=False, default='空对象')
+    detail = Column(JSON, nullable=False, default=dict)
     """detail | jsonb | 审计明细"""
     correlation_id = Column(Text, nullable=True)
     """correlation_id | text | 链路标识"""
@@ -1073,6 +1079,12 @@ class Thread(Base):
     """project_id | text | 关联项目"""
     title = Column(Text, nullable=False)
     """title | text | 标题"""
+    participants = Column(JSON, nullable=False, default=list)
+    """participants | text[] | 参与者 agent_id 列表"""
+    related_task_ids = Column(JSON, nullable=False, default=list)
+    """related_task_ids | text[] | 关联任务 id 列表"""
+    last_activity_at = Column(DateTime(timezone=True), nullable=True)
+    """last_activity_at | timestamptz | 最近活动时间；发送消息时更新"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 创建时间"""
 
@@ -1092,11 +1104,11 @@ class Message(Base):
     """sender_agent_id | text | 发送者"""
     body = Column(Text, nullable=False)
     """body | text | 正文"""
-    recipient_scope = Column(Text, nullable=False)
-    """recipient_scope | text | 接收范围"""
+    recipient_scope = Column(JSON, nullable=False, default=list)
+    """recipient_scope | jsonb | 接收范围，元素为 agent_id 或 org_id"""
     task_id = Column(Text, ForeignKey("task.task_id"), nullable=True)
     """task_id | text | 关联任务"""
-    attachments = Column(JSON, nullable=False, default='空数组')
+    attachments = Column(JSON, nullable=False, default=list)
     """attachments | jsonb | 附件引用"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 发送时间"""
@@ -1114,15 +1126,17 @@ class Meeting(Base):
     project_id = Column(Text, ForeignKey("project.project_id"), nullable=False)
     """project_id | text | 所属项目"""
     agenda = Column(JSON, nullable=False)
-    """agenda | text[] | 议程条目清单"""
+    """agenda | jsonb | 议程条目清单，元素含 topic、related_task_ids"""
     participants = Column(JSON, nullable=False)
     """participants | text[] | 参与主体集合"""
-    related_tasks = Column(JSON, nullable=False, default='空数组')
+    related_tasks = Column(JSON, nullable=False, default=list)
     """related_tasks | text[] | 关联任务"""
     status = Column(Text, nullable=False)
-    """status | text | running、completed 或 cancelled"""
+    """status | text | scheduled、running、completed 或 cancelled"""
     round_index = Column(Integer, nullable=False, default=0)
     """round_index | integer | 当前轮次"""
+    round_keys = Column(JSON, nullable=False, default=list)
+    """round_keys | jsonb | 轮次幂等键台账，元素含 key、round_index、fingerprint"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 创建时间"""
 
@@ -1161,7 +1175,7 @@ class Decision(Base):
     """meeting_id | text | 所属会议"""
     statement = Column(Text, nullable=False)
     """statement | text | 决议正文"""
-    objections = Column(JSON, nullable=False, default='空数组')
+    objections = Column(JSON, nullable=False, default=list)
     """objections | jsonb | 反对意见"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 记录时间"""
@@ -1182,6 +1196,8 @@ class ActionItem(Base):
     """description | text | 描述"""
     owner_agent_id = Column(Text, ForeignKey("agent.agent_id"), nullable=False)
     """owner_agent_id | text | 承接人"""
+    due_at = Column(DateTime(timezone=True), nullable=True)
+    """due_at | timestamptz | 截止时间；为空表示未定期限"""
     task_id = Column(Text, ForeignKey("task.task_id"), nullable=True)
     """task_id | text | 确认后派发的任务"""
     idempotency_key = Column(Text, nullable=True)
@@ -1205,16 +1221,22 @@ class KnowledgeSource(Base):
     """project_id | text | 关联项目"""
     title = Column(Text, nullable=False)
     """title | text | 标题"""
+    authors = Column(JSON, nullable=False, default=list)
+    """authors | text[] | 作者或机构列表"""
     uri = Column(Text, nullable=True)
     """uri | text | 来源地址"""
     storage_ref = Column(Text, nullable=True)
     """storage_ref | text | 内部存储引用"""
+    version = Column(Text, nullable=True)
+    """version | text | 版本或抓取批次标识"""
     content_hash = Column(Text, nullable=False)
     """content_hash | text | 内容哈希"""
     fetched_at = Column(DateTime(timezone=True), nullable=True)
     """fetched_at | timestamptz | 抓取时间"""
     data_level = Column(Text, nullable=False)
     """data_level | text | public、internal、confidential 或 restricted"""
+    confidence = Column(Numeric(10, 4), nullable=False, default=1.0)
+    """confidence | numeric(10,4) | 条目置信度，取 0 至 1"""
     kind = Column(Text, nullable=False)
     """kind | text | web、internal 或 upload"""
     created_at = Column(DateTime(timezone=True), nullable=False)
@@ -1232,6 +1254,10 @@ class Citation(Base):
     """citation_id | text | 引用标识"""
     source_id = Column(Text, ForeignKey("knowledge_source.source_id"), nullable=False)
     """source_id | text | 被引资料"""
+    claim_id = Column(Text, nullable=False, default='')
+    """claim_id | text | 主张标识"""
+    statement = Column(Text, nullable=True)
+    """statement | text | 主张正文"""
     locator = Column(Text, nullable=False)
     """locator | text | 定位串，如章节、页码、时间戳"""
     quote = Column(Text, nullable=True)
@@ -1281,7 +1307,7 @@ class MemoryEntry(Base):
     """sensitivity | text | public、internal、confidential 或 restricted"""
     embedding_ref = Column(Text, nullable=True)
     """embedding_ref | text | 向量索引引用，向量索引为可选派生"""
-    conflict_with = Column(JSON, nullable=False, default='空数组')
+    conflict_with = Column(JSON, nullable=False, default=list)
     """conflict_with | text[] | 冲突条目集合"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 创建时间"""
@@ -1322,11 +1348,11 @@ class AgentProfile(Base):
     """agent_id | text | 主体"""
     capabilities = Column(JSON, nullable=False)
     """capabilities | jsonb | 能力标识与强度映射"""
-    tools = Column(JSON, nullable=False, default='空数组')
+    tools = Column(JSON, nullable=False, default=list)
     """tools | text[] | 可用工具集合"""
-    data_levels = Column(JSON, nullable=False, default='空数组')
+    data_levels = Column(JSON, nullable=False, default=list)
     """data_levels | text[] | 可处理数据等级集合"""
-    model_profile_ids = Column(JSON, nullable=False, default='空数组')
+    model_profile_ids = Column(JSON, nullable=False, default=list)
     """model_profile_ids | text[] | 可用模型配置集合"""
     availability = Column(Text, nullable=False, default='available')
     """availability | text | available、busy、paused 或 offline"""
@@ -1425,7 +1451,7 @@ class Discipline(Base):
     """status | text | available、pending 或 blocked"""
     gap_reason = Column(Text, nullable=True)
     """gap_reason | text | 缺口说明"""
-    primary_tools = Column(JSON, nullable=False, default='空数组')
+    primary_tools = Column(JSON, nullable=False, default=list)
     """primary_tools | text[] | 主工具标识，指向 12 登记册"""
     created_at = Column(DateTime(timezone=True), nullable=False)
     """created_at | timestamptz | 创建时间"""

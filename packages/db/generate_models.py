@@ -65,6 +65,12 @@ def gen():
     lines.append('from sqlalchemy.orm import DeclarativeBase, relationship')
     lines.append('')
     lines.append('')
+    lines.append('def _now_utc():')
+    lines.append('    import datetime')
+    lines.append('')
+    lines.append('    return datetime.datetime.now(tz=datetime.timezone.utc)')
+    lines.append('')
+    lines.append('')
     lines.append('class Base(DeclarativeBase):')
     lines.append('    """所有模型的基类。"""')
     lines.append('')
@@ -94,7 +100,12 @@ def gen():
                 kw.append("nullable=False")
             default = parse_default(constraint, ftype)
             if default is not None:
-                kw.append("default=%r" % (default,))
+                if default == "_now_utc":
+                    kw.append("default=_now_utc")
+                elif callable(default):
+                    kw.append("default=%s" % default.__name__)
+                else:
+                    kw.append("default=%r" % (default,))
             lines.append('    %s = Column(%s)' % (
                 fname, ", ".join(args + kw)))
             lines.append('    """%s | %s | %s"""' % (fname, ftype, desc))
@@ -179,8 +190,18 @@ def pk_col_of(tabs, table):
     return "id"
 
 
+def _now_utc():
+    import datetime
+
+    return datetime.datetime.now(tz=datetime.timezone.utc)
+
+
 def parse_default(constraint, ftype):
-    """从约束文字提取默认值：'默认 active' / '默认 org_1' / '默认 false' / '初始为 1'。"""
+    """从约束文字提取默认值：'默认 active' / '默认 org_1' / '默认 false' / '初始为 1'。
+
+    JSON 与 text[] 列的默认值必须是结构化的空值，不能是中文占位串；
+    numeric 列的默认值必须是数值，不能是字符串。
+    """
     m = re.search(r"默认\s*([^\s，,；;、]+)", constraint)
     if not m:
         m = re.search(r"初始为\s*(\d+)", constraint)
@@ -194,8 +215,24 @@ def parse_default(constraint, ftype):
         return None
     if ftype in ("integer", "bigint"):
         return int(raw) if re.fullmatch(r"-?\d+", raw) else None
+    if ftype.startswith("numeric"):
+        return float(raw) if re.fullmatch(r"-?\d+(\.\d+)?", raw) else None
+    if ftype == "jsonb":
+        if raw in ("空对象", "{}"):
+            return dict
+        if raw in ("空数组", "[]"):
+            return list
+        return None
+    if ftype == "text[]":
+        return list if raw in ("空数组", "[]") else None
+    if ftype == "timestamptz":
+        if raw == "now":
+            return "_now_utc"
+        return None
     if raw in ("true", "false"):
         return None
+    if raw == "空串":
+        return ""
     return raw
 
 

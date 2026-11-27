@@ -48,8 +48,8 @@ def _app_ops() -> set[tuple[str, str]]:
     return ops
 
 
-def test_endpoint_count_is_81(contract):
-    assert len(_contract_ops(contract)) == 81
+def test_endpoint_count_is_84(contract):
+    assert len(_contract_ops(contract)) == 84
 
 
 def test_app_routes_equal_contract(contract):
@@ -76,8 +76,8 @@ def test_all_endpoints_have_permission(contract):
                 e["method"], e["path"])
 
 
-def test_event_count_is_49(contract):
-    assert len(contract["events"]) == 49
+def test_event_count_is_50(contract):
+    assert len(contract["events"]) == 50
 
 
 def test_error_count_is_35(contract):

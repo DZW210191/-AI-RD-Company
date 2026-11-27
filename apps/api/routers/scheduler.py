@@ -264,10 +264,16 @@ def get_agent_summary(agent_id: str, session: Session = Depends(get_db),
 def get_agent_timeline(agent_id: str, cursor: str | None = None,
                         kind: str | None = None, session: Session = Depends(get_db),
                         principal: Principal = Depends(require_member)) -> dict:
-    """模型调用、任务、会议、记忆变更摘要。"""
+    """模型调用、任务、会议、记忆变更摘要。
+
+    条目含 occurred_at、kind、entity_id、summary、actor_id。
+    kind 取 model、task、meeting、memory；缺省时四类全给。
+    """
     from ._deps import assert_self_or_supervisor
     assert_self_or_supervisor(principal, agent_id)
-    from packages.db.models import Event, MemoryEntry, ModelInvocation
+    from packages.db.models import (
+        Event, MemoryEntry, Meeting, ModelInvocation, Task,
+    )
     offset = int(decode_cursor(cursor).get("offset", 0))
 
     items = []
@@ -275,22 +281,45 @@ def get_agent_timeline(agent_id: str, cursor: str | None = None,
         for mi in session.execute(
                 select(ModelInvocation).where(ModelInvocation.agent_id == agent_id)
                 .order_by(ModelInvocation.created_at.desc())).scalars():
-            items.append({"kind": "model", "id": mi.invocation_id,
-                          "summary": mi.model_id, "created_at": iso(mi.created_at)})
+            items.append({"kind": "model", "entity_id": mi.invocation_id,
+                          "summary": "%s schema_valid=%s" % (
+                              mi.model_id, mi.schema_valid),
+                          "actor_id": agent_id,
+                          "occurred_at": iso(mi.created_at)})
     if kind in (None, "memory"):
         for me in session.execute(
                 select(MemoryEntry).where(MemoryEntry.agent_id == agent_id)
                 .order_by(MemoryEntry.updated_at.desc())).scalars():
-            items.append({"kind": "memory", "id": me.entry_id,
+            items.append({"kind": "memory", "entity_id": me.entry_id,
                           "summary": "%s %s" % (me.kind, me.status),
-                          "created_at": iso(me.updated_at)})
+                          "actor_id": agent_id,
+                          "occurred_at": iso(me.updated_at)})
+    if kind in (None, "task"):
+        for t in session.execute(
+                select(Task).where(Task.owner_agent_id == agent_id)
+                .order_by(Task.updated_at.desc())).scalars():
+            items.append({"kind": "task", "entity_id": t.task_id,
+                          "summary": "%s %s" % (t.key, t.status),
+                          "actor_id": agent_id,
+                          "occurred_at": iso(t.updated_at)})
+    if kind in (None, "meeting"):
+        # participants 为 JSON 数组，跨库一致做法是取回后在内存中过滤。
+        for m in session.execute(
+                select(Meeting).order_by(Meeting.created_at.desc())).scalars():
+            if agent_id not in list(m.participants or []):
+                continue
+            items.append({"kind": "meeting", "entity_id": m.meeting_id,
+                          "summary": "%s %s" % (m.status, m.round_index),
+                          "actor_id": agent_id,
+                          "occurred_at": iso(m.created_at)})
     if kind in (None, "event"):
         for ev in session.execute(
                 select(Event).where(Event.actor_id == agent_id)
                 .order_by(Event.created_at.desc()).limit(200)).scalars():
-            items.append({"kind": "event", "id": ev.event_id,
-                          "summary": ev.type, "created_at": iso(ev.created_at)})
-    items.sort(key=lambda i: i["created_at"] or "", reverse=True)
+            items.append({"kind": "event", "entity_id": ev.event_id,
+                          "summary": ev.type, "actor_id": ev.actor_id,
+                          "occurred_at": iso(ev.created_at)})
+    items.sort(key=lambda i: i["occurred_at"] or "", reverse=True)
     total = len(items)
     page = items[offset:offset + 100]
     return {"items": page, "total": total,

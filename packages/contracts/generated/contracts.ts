@@ -52,6 +52,7 @@ export type EventType =
   | 'meeting.round_completed'
   | 'meeting.decision_recorded'
   | 'meeting.action_item_confirmed'
+  | 'meeting.cancelled'
   | 'agent.model_invoked'
   | 'agent.model_degraded'
   | 'agent.memory_written'
@@ -719,6 +720,13 @@ export const ENDPOINTS: EndpointMeta[] = [
   },
   {
     "method": "POST",
+    "path": "/v1/threads",
+    "group": "复核 会议与知识",
+    "summary": "创建会话",
+    "permission": "member"
+  },
+  {
+    "method": "POST",
     "path": "/v1/threads/{id}/messages",
     "group": "复核 会议与知识",
     "summary": "发送消息",
@@ -737,6 +745,20 @@ export const ENDPOINTS: EndpointMeta[] = [
     "group": "复核 会议与知识",
     "summary": "会议详情与逐轮发言",
     "permission": "member"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/meetings/{id}/rounds",
+    "group": "复核 会议与知识",
+    "summary": "提交一轮发言、决议与行动项",
+    "permission": "participant"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/meetings/{id}/cancel",
+    "group": "复核 会议与知识",
+    "summary": "取消会议",
+    "permission": "participant"
   },
   {
     "method": "POST",

@@ -2775,6 +2775,66 @@
         },
         {
           "method": "POST",
+          "path": "/v1/threads",
+          "summary": "创建会话",
+          "key_params": "project_id、title、participants、related_task_ids",
+          "permission": "member",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "project_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "所属项目 id"
+            },
+            {
+              "name": "title",
+              "type": "string",
+              "required": "是",
+              "constraint": "会话标题，1 至 200 字符"
+            },
+            {
+              "name": "participants",
+              "type": "array",
+              "required": "是",
+              "constraint": "参与者 agent_id 列表，元素须带 actor_id 前缀"
+            },
+            {
+              "name": "related_task_ids",
+              "type": "array",
+              "required": "否",
+              "constraint": "关联任务 id 列表"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "thread_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "形如 thr_ 加短标识"
+            },
+            {
+              "name": "title",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "participants",
+              "type": "array",
+              "required": "是",
+              "constraint": "参与者 agent_id 列表"
+            },
+            {
+              "name": "created_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            }
+          ]
+        },
+        {
+          "method": "POST",
           "path": "/v1/threads/{id}/messages",
           "summary": "发送消息",
           "key_params": "body、recipient_scope、attachments、task_id",
@@ -2925,6 +2985,114 @@
               "type": "array",
               "required": "是",
               "constraint": "行动项，含 action_item_id、owner_id、due_at、status、idempotency_key"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/meetings/{id}/rounds",
+          "summary": "提交一轮发言、决议与行动项",
+          "key_params": "statements、decisions、action_items、idempotency_key",
+          "permission": "participant",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "statements",
+              "type": "array",
+              "required": "是",
+              "constraint": "本轮发言列表，元素含 speaker_agent_id、content"
+            },
+            {
+              "name": "decisions",
+              "type": "array",
+              "required": "否",
+              "constraint": "本轮决议列表，元素含 statement、objections"
+            },
+            {
+              "name": "action_items",
+              "type": "array",
+              "required": "否",
+              "constraint": "本轮行动项列表，元素含 description、owner_agent_id、due_at"
+            },
+            {
+              "name": "idempotency_key",
+              "type": "string",
+              "required": "是",
+              "constraint": "幂等键；同一键重复提交只记一轮"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "meeting_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "round_index",
+              "type": "integer",
+              "required": "是",
+              "constraint": "本轮轮次号"
+            },
+            {
+              "name": "statement_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "本轮发言条数"
+            },
+            {
+              "name": "decision_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "本轮决议条数"
+            },
+            {
+              "name": "action_item_count",
+              "type": "integer",
+              "required": "是",
+              "constraint": "本轮行动项条数"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "会议当前状态"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/meetings/{id}/cancel",
+          "summary": "取消会议",
+          "key_params": "reason",
+          "permission": "participant",
+          "source": "本文件新增",
+          "request_fields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "required": "是",
+              "constraint": "取消理由，1 至 2000 字符"
+            }
+          ],
+          "response_fields": [
+            {
+              "name": "meeting_id",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "required": "是",
+              "constraint": "cancelled"
+            },
+            {
+              "name": "cancelled_at",
+              "type": "string",
+              "required": "是",
+              "constraint": "—"
             }
           ]
         },
@@ -4585,6 +4753,15 @@
         "action_item_id",
         "task_id",
         "idempotency_key"
+      ]
+    },
+    {
+      "type": "meeting.cancelled",
+      "trigger": "会议取消",
+      "payload": [
+        "meeting_id",
+        "reason",
+        "cancelled_by"
       ]
     },
     {

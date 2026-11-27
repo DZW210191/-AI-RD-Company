@@ -4056,6 +4056,86 @@ paths:
                   type: string
                   x-doc-type: string
                   description: 按参与者 agent_id 过滤
+    post:
+      operationId: v1_threads_post
+      summary: 创建会话
+      tags:
+      - 复核 会议与知识
+      x-permission: member
+      x-source: 本文件新增
+      x-key-params: project_id、title、participants、related_task_ids
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread_id:
+                    type: string
+                    x-doc-type: string
+                    description: 形如 thr_ 加短标识
+                  title:
+                    type: string
+                    x-doc-type: string
+                  participants:
+                    type: array
+                    x-doc-type: array
+                    items:
+                      type: string
+                    description: 参与者 agent_id 列表
+                  created_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                project_id:
+                  type: string
+                  x-doc-type: string
+                  description: 所属项目 id
+                title:
+                  type: string
+                  x-doc-type: string
+                  description: 会话标题，1 至 200 字符
+                participants:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 参与者 agent_id 列表，元素须带 actor_id 前缀
+                related_task_ids:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 关联任务 id 列表
+              required:
+              - project_id
+              - title
+              - participants
   /v1/threads/{id}/messages:
     post:
       operationId: v1_threads_id_messages_post
@@ -4289,6 +4369,166 @@ paths:
         schema:
           type: string
         description: 路径参数 id
+  /v1/meetings/{id}/rounds:
+    post:
+      operationId: v1_meetings_id_rounds_post
+      summary: 提交一轮发言、决议与行动项
+      tags:
+      - 复核 会议与知识
+      x-permission: participant
+      x-source: 本文件新增
+      x-key-params: statements、decisions、action_items、idempotency_key
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meeting_id:
+                    type: string
+                    x-doc-type: string
+                  round_index:
+                    type: integer
+                    x-doc-type: integer
+                    description: 本轮轮次号
+                  statement_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 本轮发言条数
+                  decision_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 本轮决议条数
+                  action_item_count:
+                    type: integer
+                    x-doc-type: integer
+                    description: 本轮行动项条数
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: 会议当前状态
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                statements:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 本轮发言列表，元素含 speaker_agent_id、content
+                decisions:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 本轮决议列表，元素含 statement、objections
+                action_items:
+                  type: array
+                  x-doc-type: array
+                  items:
+                    type: string
+                  description: 本轮行动项列表，元素含 description、owner_agent_id、due_at
+                idempotency_key:
+                  type: string
+                  x-doc-type: string
+                  description: 幂等键；同一键重复提交只记一轮
+              required:
+              - statements
+              - idempotency_key
+  /v1/meetings/{id}/cancel:
+    post:
+      operationId: v1_meetings_id_cancel_post
+      summary: 取消会议
+      tags:
+      - 复核 会议与知识
+      x-permission: participant
+      x-source: 本文件新增
+      x-key-params: reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meeting_id:
+                    type: string
+                    x-doc-type: string
+                  status:
+                    type: string
+                    x-doc-type: string
+                    description: cancelled
+                  cancelled_at:
+                    type: string
+                    x-doc-type: string
+        4XX:
+          description: 业务错误，错误码见 errors.yaml
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+                required:
+                - code
+                - message
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 路径参数 id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  x-doc-type: string
+                  description: 取消理由，1 至 2000 字符
+              required:
+              - reason
   /v1/meetings/{id}/action-items/{aid}/confirm:
     post:
       operationId: v1_meetings_id_action_items_aid_confirm_post

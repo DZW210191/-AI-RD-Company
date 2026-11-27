@@ -9,7 +9,7 @@ import hmac
 import json
 from typing import Any
 
-from fastapi import Depends, Header, Query
+from fastapi import Depends, Header, Query, Request
 from sqlalchemy.orm import Session
 
 from packages.db.session import get_db
@@ -173,6 +173,48 @@ def limit_of(limit: int | None, default: int = 50, maximum: int = 200) -> int:
     return min(int(limit), maximum)
 
 
+# ---------- 结构化过滤 ----------
+def parse_filters(request: Request, name: str = "filters") -> dict[str, Any]:
+    """解析结构化过滤参数。
+
+    06 契约把 filters 定义为查询参数里的对象。FastAPI 对 dict 类型的查询参数
+    既不校验也不传值，因此这里直接读原始查询串。
+
+    接受两种写法：
+    - 括号式：?filters[source_type]=web&filters[data_level]=internal
+    - JSON 式：?filters={"source_type":"web"}
+    """
+    raw = request.query_params.get(name)
+    if raw is not None:
+        raw = raw.strip()
+        if not raw:
+            raw = None
+
+    if raw is not None and raw.startswith("{"):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise ApiError("VALIDATION_FAILED", "filters 不是合法 JSON")
+        if not isinstance(data, dict):
+            raise ApiError("VALIDATION_FAILED", "filters 必须是对象")
+        return data
+
+    out: dict[str, Any] = {}
+    prefix = name + "["
+    for key, value in request.query_params.multi_items():
+        if not key.startswith(prefix):
+            continue
+        inner = key[len(prefix):]
+        if not inner.endswith("]"):
+            continue
+        out[inner[:-1]] = value
+    if out:
+        return out
+    if raw is not None:
+        raise ApiError("VALIDATION_FAILED", "filters 解析不出过滤项")
+    return {}
+
+
 def digest_of(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -213,6 +255,6 @@ __all__ = [
     "require_reviewer", "require_supervisor", "require_auditor",
     "require_self_or_supervisor", "assert_self_or_supervisor",
     "project_scope", "encode_cursor", "decode_cursor", "limit_of",
-    "digest_of", "sign_ticket", "verify_ticket", "iso",
+    "parse_filters", "digest_of", "sign_ticket", "verify_ticket", "iso",
     "PERM_SIGN",
 ]

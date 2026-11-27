@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from packages.db.models import MemoryEntry, MemorySource
 from packages.shared.core import iso, new_id, now
 from packages.shared.errors import ApiError
-from packages.shared.events import append_event
+from packages.shared.events import append_event, resolve_event_project
 
 # 记忆分层：L0 工作上下文不落库；L1 事件派生；L2 条目；L3 共享知识库
 # 取值依 06 契约。10 文档以 private/department/project 描述可见范围基础，
@@ -138,7 +138,7 @@ def write_entry(session: Session, *, agent_id: str, actor_id: str,
             digest=_digest(s["ref"]), created_at=now()))
     session.flush()
 
-    append_event(session, project_id=project_id or "p_unknown",
+    append_event(session, project_id=resolve_event_project(session, project_id),
                  type="agent.memory_written", actor_id=actor_id,
                  payload={"entry_id": entry.entry_id, "agent_id": agent_id,
                           "kind": kind, "scope": scope,
@@ -278,7 +278,7 @@ def correct_entry(session: Session, entry_id: str, *, actor_id: str,
     old.updated_at = now()
     session.flush()
 
-    append_event(session, project_id=project_id or old.project_id or "p_unknown",
+    append_event(session, project_id=resolve_event_project(session, project_id, old.project_id),
                  type="agent.memory_corrected", actor_id=actor_id,
                  payload={"entry_id": new.entry_id,
                           "superseded_entry_id": old.entry_id,
@@ -298,7 +298,7 @@ def retract_entry(session: Session, entry_id: str, *, actor_id: str, reason: str
     e.revision += 1
     e.updated_at = now()
     session.flush()
-    append_event(session, project_id=project_id or e.project_id or "p_unknown",
+    append_event(session, project_id=resolve_event_project(session, project_id, e.project_id),
                  type="agent.memory_retracted", actor_id=actor_id,
                  payload={"entry_id": entry_id, "reason": reason})
     return e
