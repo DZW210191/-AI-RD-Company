@@ -16,6 +16,16 @@
 """
 from __future__ import annotations
 
+import os
+import sys
+
+try:
+    from packages.shared.toolchain import lock_sha256
+except ImportError:  # 直接以脚本方式运行时补上仓库根路径
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))))
+    from packages.shared.toolchain import lock_sha256
+
 # 复现绑定六要素。计算类工具缺任一项即拒绝启动（12 文档第三章）。
 REPRO_FIELDS = ("rng_algorithm", "seed", "image_digest", "toolchain_lock_sha256",
                 "thread_count", "float_mode")
@@ -544,12 +554,15 @@ def _digest(text: str) -> str:
 
 def _finalize(spec: dict) -> dict:
     out = dict(spec)
-    out["reproducibility_binding"] = _binding(
-        out["default_seed"],
-        _digest("image:" + out["tool_id"]),
-        _digest("lock:" + out["tool_id"]),
-    )
     out["version"] = "1.0.0"
+    # 依赖锁文件哈希取自真实锁文件内容（packages/shared/toolchain.py），
+    # 打包器写盘时用同一份内容，两边哈希自然一致。
+    binding = _binding(out["default_seed"],
+                       _digest("image:" + out["tool_id"]),
+                       "")
+    binding["toolchain_lock_sha256"] = lock_sha256(
+        out["tool_id"], out["version"], binding)
+    out["reproducibility_binding"] = binding
     out["input_schema"] = {"fields": out["inputs"]}
     out["output_schema"] = {"fields": out["outputs"]}
     return out

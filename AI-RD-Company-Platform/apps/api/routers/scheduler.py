@@ -2,6 +2,7 @@
 """调度队列、人工改派、岗位画像、主体列表与摘要、审计查询、发布与签收。"""
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import Depends
@@ -20,7 +21,6 @@ from packages.db.models import (
     ModelProfile,
     Release,
     Role,
-    Signoff,
     Task,
     ToolVersion,
 )
@@ -376,19 +376,33 @@ releases_router = contract_router(tags=["交付 签收与审计"])
 @releases_router.post("/releases")
 def post_releases(payload: dict[str, Any], session: Session = Depends(get_db),
                   principal: Principal = Depends(require_qa)) -> dict:
-    """创建发布候选并冻结版本。"""
-    from packages.db.models import ReleaseItem
-    project_id = (payload.get("project_id") or "").strip()
-    if not project_id:
-        raise ApiError("VALIDATION_FAILED", "缺少 project_id")
-    principal.require_project(project_id)
+    """创建发布候选并冻结版本。
+
+    冻结时真实组装交付包：生成 ZIP、README.docx 与 manifest.json，
+    交付包整体哈希写入 release.zip_sha256。
+    """
+    from packages.db.models import ReleaseItem, RequirementVersion
+    from packages.shared.releases import assemble_release
+
     requirement_version = (payload.get("requirement_version") or "").strip()
     if not requirement_version:
         raise ApiError("VALIDATION_FAILED", "缺少 requirement_version")
+    # 发布必须归属项目：契约的请求字段表未列 project_id，
+    # 因此缺省时按冻结的需求版本反查所属项目。
+    project_id = (payload.get("project_id") or "").strip()
+    if not project_id:
+        rv = session.get(RequirementVersion, requirement_version)
+        if rv is None:
+            raise ApiError("NOT_FOUND", "需求版本不存在: " + requirement_version)
+        project_id = rv.project_id
+    principal.require_project(project_id)
     items = payload.get("items") or []
     if not items:
         raise ApiError("VALIDATION_FAILED", "items 不得为空")
-    from packages.shared.state_machine import RELEASE_TRANSITIONS
+    delivery_format = payload.get("delivery_format") or ["zip"]
+    if list(delivery_format) != ["zip"]:
+        raise ApiError("VALIDATION_FAILED", "delivery_format 目前仅支持 zip",
+                       {"delivery_format": delivery_format})
 
     release = Release(
         release_id=new_id("rel_"), project_id=project_id,
@@ -402,14 +416,25 @@ def post_releases(payload: dict[str, Any], session: Session = Depends(get_db),
             release_item_id=new_id("ri_"), release_id=release.release_id,
             artifact_version_id=it.get("artifact_version_id") or "",
             media_type=it.get("media_type") or "application/octet-stream",
-            role=it.get("role") or "output", sha256=it.get("sha256") or "",
+            role=it.get("role") or "data", sha256=it.get("sha256") or "",
             entry_no=i))
     session.flush()
+
+    # 组装交付包并冻结。组装失败即整单失败，不产生半成品发布。
+    assembled = assemble_release(session, release)
     release.status = "frozen"
     session.flush()
     append_event(session, project_id=project_id,
                  type="release.candidate_created", actor_id=principal.actor_id,
-                 payload={"release_id": release.release_id, "item_count": len(items)})
+                 payload={"release_id": release.release_id,
+                          "requirement_version_id": requirement_version,
+                          "zip_sha256": release.zip_sha256,
+                          "item_count": len(items)})
+    record_audit(session, project_id=project_id, actor_id=principal.actor_id,
+                 action="release.assemble", subject_type="release",
+                 subject_id=release.release_id,
+                 detail={"zip_sha256": release.zip_sha256,
+                         "item_count": len(items)})
     return {"release_id": release.release_id, "status": release.status,
             "zip_sha256": release.zip_sha256, "item_count": len(items)}
 
@@ -418,6 +443,12 @@ def post_releases(payload: dict[str, Any], session: Session = Depends(get_db),
 def get_release(release_id: str, session: Session = Depends(get_db),
                 principal: Principal = Depends(require_member)) -> dict:
     from packages.db.models import ReleaseItem
+    from packages.shared.releases import (
+        latest_signoff,
+        load_manifest,
+        verification_of,
+    )
+
     r = session.get(Release, release_id)
     if r is None:
         raise ApiError("NOT_FOUND", "发布不存在: " + release_id)
@@ -425,9 +456,8 @@ def get_release(release_id: str, session: Session = Depends(get_db),
     items = list(session.execute(
         select(ReleaseItem).where(ReleaseItem.release_id == release_id)
         .order_by(ReleaseItem.entry_no)).scalars())
-    so = session.execute(
-        select(Signoff).where(Signoff.release_id == release_id)
-        .order_by(Signoff.signed_at.desc()).limit(1)).scalar_one_or_none()
+    so = latest_signoff(session, release_id)
+    verification = verification_of(load_manifest(release_id))
     return {"release_id": r.release_id, "status": r.status,
             "requirement_version": r.requirement_version_id,
             "items": [{"release_item_id": i.release_item_id,
@@ -436,9 +466,10 @@ def get_release(release_id: str, session: Session = Depends(get_db),
                        "sha256": i.sha256, "entry_no": i.entry_no}
                       for i in items],
             "zip_sha256": r.zip_sha256, "target_os": r.target_os,
-            "verification": None,
+            "verification": verification,
             "signoff": {"signoff_id": so.signoff_id, "decision": so.decision,
-                        "reason": so.reason, "signed_at": iso(so.signed_at)}
+                        "reason": so.reason, "signed_at": iso(so.signed_at),
+                        "required_changes": list(so.required_changes or [])}
             if so is not None else None}
 
 
@@ -448,77 +479,35 @@ def get_release_bundle(release_id: str, session: Session = Depends(get_db),
     """获取交付包。返回下载凭据与 manifest，manifest 不含自身条目。"""
     import datetime
 
-    from packages.db.models import ArtifactVersion, ReleaseItem, Run
     from packages.shared.core import settings
+    from packages.shared.releases import load_manifest, release_zip_path
 
     r = session.get(Release, release_id)
     if r is None:
         raise ApiError("NOT_FOUND", "发布不存在: " + release_id)
     principal.require_project(r.project_id)
-    items = list(session.execute(
-        select(ReleaseItem).where(ReleaseItem.release_id == release_id)
-        .order_by(ReleaseItem.entry_no)).scalars())
-    if not items:
-        raise ApiError("NOT_FOUND", "发布无交付项")
+    if not r.zip_sha256:
+        raise ApiError("CONFLICT", "发布尚未冻结交付包，无可下载的包")
 
-    # 复现绑定取自产出该交付项的运行；无运行来源时取工具版本登记值。
-    entries = []
-    image_digest = ""
-    toolchain_lock_sha256 = ""
-    rng_algorithm = ""
-    thread_count = 0
-    float_mode = ""
-    for i in items:
-        av = session.get(ArtifactVersion, i.artifact_version_id)
-        entry = {"entry_no": i.entry_no, "role": i.role,
-                 "artifact_version_id": i.artifact_version_id,
-                 "media_type": i.media_type, "sha256": i.sha256}
-        if av is not None:
-            entry["object_key"] = av.object_key
-            entry["size_bytes"] = av.size_bytes
-            entry["data_level"] = av.data_level
-            run = (session.get(Run, av.produced_by_run_id)
-                   if av.produced_by_run_id else None)
-            if run is not None:
-                entry["run_id"] = run.run_id
-                entry["tool_id"] = run.tool_id
-                entry["tool_version"] = run.tool_version
-                entry["rng_algorithm"] = run.rng_algorithm
-                entry["seed"] = run.seed
-                entry["runtime_digest"] = run.runtime_digest
-                image_digest = image_digest or run.runtime_digest
-                rng_algorithm = rng_algorithm or run.rng_algorithm
-            tv = session.execute(
-                select(ToolVersion).where(
-                    ToolVersion.tool_id == entry.get("tool_id", ""),
-                    ToolVersion.version == entry.get("tool_version", ""))
-            ).scalars().first() if entry.get("tool_id") else None
-            if tv is not None:
-                image_digest = image_digest or tv.image_digest
-                toolchain_lock_sha256 = toolchain_lock_sha256 or tv.toolchain_lock_sha256
-                rng_algorithm = rng_algorithm or tv.rng_algorithm
-                thread_count = thread_count or tv.thread_count
-                float_mode = float_mode or tv.float_mode
-        entries.append(entry)
+    manifest = load_manifest(release_id)
+    if manifest is None:
+        raise ApiError("ARTIFACT_MISSING", "交付包清单缺失: " + release_id)
 
-    manifest = {
-        "release_id": r.release_id,
-        "requirement_version_id": r.requirement_version_id,
-        "target_os": r.target_os,
-        "created_at": iso(r.created_at),
-        "entries": entries,
-        "image_digest": image_digest,
-        "toolchain_lock_sha256": toolchain_lock_sha256,
-        "rng_algorithm": rng_algorithm,
-        "thread_count": thread_count,
-        "float_mode": float_mode,
-    }
-    expires = now() + datetime.timedelta(seconds=300)
-    ticket = sign_ticket({"release_id": release_id,
-                          "object_key": "releases/%s/manifest.json" % release_id,
-                          "media_type": "application/json",
-                          "exp": iso(expires)})
-    return {"download_url": "/api/v1/downloads?ticket=" + ticket,
+    expires = now() + datetime.timedelta(seconds=settings.download_ticket_ttl)
+    zip_ticket = sign_ticket({"release_id": release_id,
+                               "object_key": os.path.relpath(
+                                   release_zip_path(release_id),
+                                   settings.storage_root).replace("\\", "/"),
+                               "media_type": "application/zip",
+                               "exp": iso(expires)})
+    manifest_ticket = sign_ticket({"release_id": release_id,
+                                   "object_key": "releases/%s/manifest.json" % release_id,
+                                   "media_type": "application/json",
+                                   "exp": iso(expires)})
+    zip_url = "/api/v1/downloads?ticket=" + zip_ticket
+    return {"download_url": zip_url,
+            "zip_download_url": zip_url,
+            "manifest_download_url": "/api/v1/downloads?ticket=" + manifest_ticket,
             "zip_sha256": r.zip_sha256,
             "manifest": manifest,
             "expires_at": iso(expires)}
@@ -528,59 +517,146 @@ def get_release_bundle(release_id: str, session: Session = Depends(get_db),
 def post_release_verify(release_id: str, payload: dict[str, Any],
                         session: Session = Depends(get_db),
                         principal: Principal = Depends(require_qa)) -> dict:
-    """登记成品包复验结果。"""
+    """登记成品包复验结果。
+
+    复验绑定「下载后的同一个包」：请求的 zip_sha256 必须与冻结值一致。
+    复验方须与产出方不同主体（独立性由服务端强制）。
+    全部强制验收项通过则进入 release.ready（待签收），否则退回 draft。
+    """
+    from packages.shared.releases import (
+        assert_verification_independence,
+        persist_verification,
+        record_verification,
+        transition_release,
+    )
+
     r = session.get(Release, release_id)
     if r is None:
         raise ApiError("NOT_FOUND", "发布不存在: " + release_id)
     principal.require_project(r.project_id)
+
+    zip_sha256 = (payload.get("zip_sha256") or "").strip()
+    if not zip_sha256:
+        raise ApiError("VALIDATION_FAILED", "缺少 zip_sha256")
+    target_environment = (payload.get("target_environment") or "").strip()
+    if not target_environment:
+        raise ApiError("VALIDATION_FAILED", "缺少 target_environment")
     results = payload.get("results") or []
-    failed = [x.get("criterion_id") for x in results
-              if isinstance(x, dict) and x.get("status") == "failed"
-              and x.get("criterion_id")]
-    verified = not failed
-    r.status = "release.ready" if verified else "frozen"
+    if not isinstance(results, list) or not results:
+        raise ApiError("VALIDATION_FAILED", "results 不得为空")
+
+    if r.status not in ("frozen", "release.ready"):
+        raise ApiError("CONFLICT",
+                       "发布当前状态不可复验，须为 frozen 或 release.ready",
+                       {"status": r.status})
+
+    # 独立性：复验人不得是产出者，也不得是产出者的直属上级或下级。
+    assert_verification_independence(session, r, principal.actor_id)
+
+    record = record_verification(session, r, zip_sha256=zip_sha256,
+                                 target_environment=target_environment,
+                                 results=results, recorded_by=principal.actor_id)
+    persist_verification(release_id, record)
+
+    if record.verified:
+        transition_release(r, "release.ready", "强制验收项全部通过")
+    else:
+        transition_release(r, "draft", "强制验收项未通过，退回重做")
     session.flush()
+
+    criterion_results = [
+        {"criterion_id": x.get("criterion_id"),
+         "status": x.get("status"),
+         "expected": x.get("expected"),
+         "actual": x.get("actual")}
+        for x in results if isinstance(x, dict)]
     append_event(session, project_id=r.project_id,
-                 type="release.verification_recorded", actor_id=principal.actor_id,
-                 payload={"release_id": release_id, "verified": verified,
-                          "failed_criterion_ids": failed})
-    return {"release_id": release_id, "verified": verified, "status": r.status,
-            "failed_criterion_ids": failed, "verified_at": iso(now())}
+                 type="release.verification_recorded",
+                 actor_id=principal.actor_id,
+                 payload={"release_id": release_id,
+                          "zip_sha256": zip_sha256,
+                          "target_environment": target_environment,
+                          "passed": record.verified})
+    if record.verified:
+        append_event(session, project_id=r.project_id, type="release.ready",
+                     actor_id=principal.actor_id,
+                     payload={"release_id": release_id,
+                              "zip_sha256": zip_sha256,
+                              "criterion_results": criterion_results})
+    record_audit(session, project_id=r.project_id, actor_id=principal.actor_id,
+                 action="release.verify", subject_type="release",
+                 subject_id=release_id,
+                 detail={"verified": record.verified,
+                         "failed_criterion_ids": record.failed_criterion_ids,
+                         "target_environment": target_environment})
+    return {"release_id": release_id, "verified": record.verified,
+            "status": r.status,
+            "failed_criterion_ids": record.failed_criterion_ids,
+            "verified_at": record.verified_at}
 
 
 @releases_router.post("/releases/{release_id}/signoff")
 def post_release_signoff(release_id: str, payload: dict[str, Any],
                          session: Session = Depends(get_db),
                          principal: Principal = Depends(require_ceo)) -> dict:
-    """CEO 签收冻结版本。签收须 human 身份且具 CEO 权限。"""
+    """CEO 签收冻结版本。签收须 human 身份且具 CEO 权限。
+
+    decision 取契约枚举 accepted / rejected：
+    accepted → 发布进入 signed；rejected → 退回 draft，已冻结内容不改写，
+    改动须生成新版本重新验收。
+    """
+    from packages.shared.releases import sign_release, transition_release
+
     r = session.get(Release, release_id)
     if r is None:
         raise ApiError("NOT_FOUND", "发布不存在: " + release_id)
     principal.require_project(r.project_id)
     check_signoff(principal)
+
     decision = payload.get("decision")
-    if decision not in ("signed", "rejected"):
-        raise ApiError("VALIDATION_FAILED", "decision 只能是 signed 或 rejected",
+    if decision not in ("accepted", "rejected"):
+        raise ApiError("VALIDATION_FAILED",
+                       "decision 只能是 accepted 或 rejected",
                        {"decision": decision})
     reason = (payload.get("reason") or "").strip()
     if not reason:
         raise ApiError("VALIDATION_FAILED", "签收必须提供理由")
-    so = Signoff(release_id=release_id, decision=decision, reason=reason,
-                 signer_agent_id=principal.actor_id,
-                 required_changes=list(payload.get("required_changes") or []),
-                 signed_at=now())
-    session.add(so)
+    if len(reason) > 2000:
+        raise ApiError("VALIDATION_FAILED", "签收理由不得超过 2000 字符",
+                       {"length": len(reason)})
+
+    # 签收绑定不可变发布 ID 与冻结的 ZIP 哈希：只允许签收待签收的发布。
+    if r.status != "release.ready":
+        raise ApiError("CONFLICT", "仅待签收的发布可签收",
+                       {"status": r.status})
+
+    required_changes = list(payload.get("required_changes") or [])
+    so = sign_release(session, r, decision=decision, reason=reason,
+                      required_changes=required_changes,
+                      signer_agent_id=principal.actor_id)
+    if decision == "accepted":
+        transition_release(r, "signed", "CEO 签收通过")
+    else:
+        transition_release(r, "draft", "CEO 退回修改")
     session.flush()
-    r.status = "signed" if decision == "signed" else "frozen"
-    session.flush()
-    append_event(session, project_id=r.project_id,
-                 type="release.signed_off" if decision == "signed"
-                 else "release.rejected",
-                 actor_id=principal.actor_id,
-                 payload={"release_id": release_id, "decision": decision,
-                          "reason": reason})
+
+    if decision == "accepted":
+        append_event(session, project_id=r.project_id, type="release.signed_off",
+                     actor_id=principal.actor_id,
+                     payload={"release_id": release_id,
+                              "signoff_id": so.signoff_id,
+                              "decision": decision, "reason": reason})
+    else:
+        append_event(session, project_id=r.project_id, type="release.rejected",
+                     actor_id=principal.actor_id,
+                     payload={"release_id": release_id, "decision": decision,
+                              "reason": reason,
+                              "required_changes": required_changes})
     record_audit(session, project_id=r.project_id, actor_id=principal.actor_id,
                  action="release.signoff", subject_type="release",
-                 subject_id=release_id, detail={"decision": decision})
-    return {"release_id": release_id, "signoff_id": new_id("so_"),
-            "status": r.status, "signed_at": iso(so.signed_at)}
+                 subject_id=release_id,
+                 detail={"decision": decision, "signoff_id": so.signoff_id,
+                         "zip_sha256": r.zip_sha256})
+    return {"release_id": release_id, "signoff_id": so.signoff_id,
+            "status": "signed" if decision == "accepted" else "rejected",
+            "signed_at": iso(so.signed_at)}
