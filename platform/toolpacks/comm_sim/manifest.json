@@ -1,0 +1,28 @@
+{
+  "tool_id": "tool_comm_sim",
+  "version": "1.0.0",
+  "entry": "toolpacks.comm_sim.main",
+  "cli": "toolpacks/comm_sim/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "ber_by_snr.csv",
+    "theory_curve.csv",
+    "raw_bits.bin",
+    "curves.png",
+    "params.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "ber_by_snr.csv", "type": "csv", "title": "误码率数据", "media_type": "text/csv", "role": "output"},
+    {"file": "theory_curve.csv", "type": "csv", "title": "理论误码率曲线", "media_type": "text/csv", "role": "output"},
+    {"file": "raw_bits.bin", "type": "bin", "title": "原始比特", "media_type": "application/octet-stream", "role": "output"},
+    {"file": "curves.png", "type": "png", "title": "误码率曲线", "media_type": "image/png", "role": "output"},
+    {"file": "params.json", "type": "json", "title": "仿真参数", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

@@ -1,0 +1,121 @@
+# -*- coding: utf-8 -*-
+"""数据模型门禁：模型必须与 13 文档的 51 表 / 483 字段一致。
+
+13 文档的 schema 数据由 _db_schema.py 提供；models.py 由 generate_models.py 生成。
+本测试防止模型与文档脱节。
+"""
+from __future__ import annotations
+
+import importlib.util
+import io
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KIT = os.path.dirname(ROOT)
+SCHEMA_PATH = os.path.join(KIT, "AI-RD-Company-Development-Kit", "_src", "_db_schema.py")
+sys.path.insert(0, ROOT)
+
+from packages.db.models import Base  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def schema():
+    spec = importlib.util.spec_from_file_location("_db_schema", SCHEMA_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="module")
+def tables(schema):
+    return [t for g, ts in schema.TABLES for t in ts]
+
+
+def test_table_and_field_counts(tables):
+    assert len(tables) == 51
+    assert sum(len(t[2]) for t in tables) == 483
+
+
+def test_model_tables_match_doc(tables):
+    doc_tables = {t[0] for t in tables}
+    model_tables = set(Base.metadata.tables)
+    assert model_tables == doc_tables, \
+        "差异: 仅文档有 %s / 仅模型有 %s" % (
+            sorted(doc_tables - model_tables), sorted(model_tables - doc_tables))
+
+
+def test_model_fields_match_doc(tables):
+    for name, cname, fields, _idx in tables:
+        model = Base.metadata.tables[name]
+        doc_cols = [f[0] for f in fields]
+        model_cols = [c.name for c in model.columns]
+        assert model_cols == doc_cols, "%s 字段不一致: 文档 %s / 模型 %s" % (
+            name, doc_cols, model_cols)
+
+
+def test_primary_keys_match_doc(tables):
+    for name, _cname, fields, _idx in tables:
+        model = Base.metadata.tables[name]
+        doc_pk = [f[0] for f in fields if "PK" in f[3]]
+        model_pk = [c.name for c in model.primary_key.columns]
+        assert model_pk == doc_pk, "%s 主键不一致" % name
+
+
+def test_foreign_keys_reference_existing_tables(tables):
+    names = {t[0] for t in tables}
+    for name, _c, fields, _i in tables:
+        for fname, _ft, _n, constraint, _d in fields:
+            if "FK" not in constraint:
+                continue
+            # 约束写作 'FK → organization.org_id' 或 'FK → agent.agent_id 自引用'
+            ref = constraint.split("→")[1].strip().split()[0]
+            ref_table = ref.rsplit(".", 1)[0]
+            assert ref_table in names, "%s.%s 指向不存在的表 %s" % (name, fname, ref_table)
+
+
+def test_nullability_matches_doc(tables):
+    for name, _c, fields, _i in tables:
+        model = Base.metadata.tables[name]
+        for fname, _ft, nullable, _constraint, _d in fields:
+            col = model.columns[fname]
+            expected = nullable == "是"
+            assert col.nullable == expected, "%s.%s 可空性不一致" % (name, fname)
+
+
+def test_seeded_discipline_activation():
+    """十学科仅 DS-06 一期激活，其余九个 pending 且须写 gap_reason。"""
+    from packages.db.seed import DISCIPLINES
+
+    assert len(DISCIPLINES) == 10
+    available = [d for d in DISCIPLINES if d[4] == "available"]
+    assert [d[0] for d in available] == ["DS-06"]
+    for code, _name, _inst, _order, status, gap, _tools in DISCIPLINES:
+        if status != "available":
+            assert gap, "%s 未激活但缺 gap_reason" % code
+
+
+def test_tool_registry_two_layers():
+    """工具登记册两层：7 平台基础设施 + 10 学科研究工具。"""
+    from packages.db.seed import DISCIPLINE_TOOLS, PLATFORM_TOOLS
+
+    assert len(PLATFORM_TOOLS) == 7
+    assert len(DISCIPLINE_TOOLS) == 10
+    # PLATFORM_TOOLS: (tool_id, name, layer, discipline_code, owner, availability, gap)
+    assert all(t[2] == "platform" and t[3] is None for t in PLATFORM_TOOLS)
+    # DISCIPLINE_TOOLS: (tool_id, name, discipline_code, owner, availability, gap)
+    assert all(t[2] and t[2].startswith("DS-") for t in DISCIPLINE_TOOLS)
+    ids = {t[0] for t in PLATFORM_TOOLS} | {t[0] for t in DISCIPLINE_TOOLS}
+    assert len(ids) == 17
+
+
+def test_actor_id_prefixes():
+    """主体标识带类型前缀 user: / agent: / service: / auditor:。"""
+    from packages.db.seed import AGENTS
+
+    allowed = {"user:", "agent:", "service:", "auditor:"}
+    for aid, _name, atype, *_rest in AGENTS:
+        assert aid.startswith(tuple(allowed)), aid
+        assert aid.split(":", 1)[0] == atype, aid

@@ -1,0 +1,344 @@
+version: 1
+source: AI-RD-Company-Development-Kit/06-api-and-event-contract.docx
+count: 50
+events:
+- type: project.created
+  trigger: 项目建立
+  payload:
+  - project_id
+  - name
+  - domain
+  - budget
+- type: project.status_changed
+  trigger: 项目状态迁移
+  payload:
+  - from
+  - to
+  - reason
+  - actor_id
+- type: project.paused
+  trigger: 项目暂停
+  payload:
+  - reason
+  - scope
+  - resume_condition
+- type: project.budget_exceeded
+  trigger: 预算超限
+  payload:
+  - limit
+  - spent
+  - projected
+  - suspended_jobs
+- type: direction.submitted
+  trigger: CEO 提交指令
+  payload:
+  - direction_id
+  - instruction_digest
+  - attachment_ids
+- type: direction.analyzed
+  trigger: 意图分析完成
+  payload:
+  - requirement_version_id
+  - confidence_by_dimension
+  - assumptions
+  - clarifications
+- type: direction.clarification_requested
+  trigger: 生成待澄清问题
+  payload:
+  - questions
+  - blocking_criterion_ids
+- type: direction.clarification_answered
+  trigger: CEO 答复
+  payload:
+  - question_id
+  - answer
+- type: requirement.frozen
+  trigger: 需求版本冻结
+  payload:
+  - requirement_version_id
+  - criterion_ids
+  - base_version
+- type: requirement.change_requested
+  trigger: 申请变更验收条件
+  payload:
+  - approval_id
+  - affected_criterion_ids
+  - change_summary
+- type: task.created
+  trigger: 任务建立
+  payload:
+  - task_id
+  - parent_id
+  - owner_id
+  - criterion_ids
+  - depends_on
+- type: task.transitioned
+  trigger: 任务状态迁移
+  payload:
+  - task_id
+  - from
+  - to
+  - reason
+  - revision
+- type: task.blocked
+  trigger: 任务阻塞
+  payload:
+  - task_id
+  - reason
+  - blocking_task_ids
+  - owner_id
+  - escalation_level
+- type: task.assigned
+  trigger: 责任人变更
+  payload:
+  - task_id
+  - from_owner
+  - to_owner
+- type: task.review_requested
+  trigger: 提交复核
+  payload:
+  - task_id
+  - review_id
+  - criterion_ids
+  - artifact_ids
+- type: task.review_failed
+  trigger: 复核不通过
+  payload:
+  - task_id
+  - review_id
+  - failed_criterion_ids
+  - owner_id
+  - retest_scope
+- type: task.accepted
+  trigger: 复核通过
+  payload:
+  - task_id
+  - review_id
+  - requirement_version_id
+- type: run.started
+  trigger: 运行开始
+  payload:
+  - run_id
+  - task_id
+  - attempt
+  - tool_version
+  - runtime_digest
+- type: run.completed
+  trigger: 运行结束
+  payload:
+  - run_id
+  - exit_code
+  - duration_ms
+  - output_ids
+- type: run.failed
+  trigger: 运行失败
+  payload:
+  - run_id
+  - exit_code
+  - failure_reason
+  - retryable
+  - attempt
+- type: run.timeout
+  trigger: 运行超时
+  payload:
+  - run_id
+  - limit
+  - elapsed
+- type: run.cancelled
+  trigger: 运行被取消
+  payload:
+  - run_id
+  - cancelled_by
+  - partial_outputs
+- type: evidence.recorded
+  trigger: 证据登记
+  payload:
+  - evidence_id
+  - run_id
+  - kind
+  - digest
+  - source_ref
+- type: artifact.versioned
+  trigger: 产物版本产生
+  payload:
+  - artifact_id
+  - version_id
+  - sha256
+  - media_type
+  - role
+- type: meeting.started
+  trigger: 会议开始
+  payload:
+  - meeting_id
+  - agenda
+  - participants
+- type: meeting.round_completed
+  trigger: 一轮发言结束
+  payload:
+  - meeting_id
+  - round_index
+  - statements
+- type: meeting.decision_recorded
+  trigger: 决议记录
+  payload:
+  - meeting_id
+  - decision_id
+  - statement
+  - objections
+- type: meeting.action_item_confirmed
+  trigger: 行动项确认并派发
+  payload:
+  - action_item_id
+  - task_id
+  - idempotency_key
+- type: meeting.cancelled
+  trigger: 会议取消
+  payload:
+  - meeting_id
+  - reason
+  - cancelled_by
+- type: agent.model_invoked
+  trigger: 模型调用完成
+  payload:
+  - agent_id
+  - model_profile_id
+  - model_id
+  - tokens
+  - duration_ms
+  - schema_valid
+- type: agent.model_degraded
+  trigger: 模型降级路由
+  payload:
+  - agent_id
+  - from_model
+  - to_model
+  - reason
+  - data_policy_check
+- type: agent.memory_written
+  trigger: 记忆写入
+  payload:
+  - agent_id
+  - scope
+  - source_refs
+  - entry_id
+- type: agent.memory_recalled
+  trigger: 记忆召回
+  payload:
+  - agent_id
+  - entry_ids
+  - query_digest
+  - scope
+- type: agent.memory_corrected
+  trigger: 记忆人工纠正
+  payload:
+  - entry_id
+  - from_revision
+  - to_revision
+  - reason
+- type: agent.memory_retracted
+  trigger: 记忆撤回失效
+  payload:
+  - entry_id
+  - reason
+  - superseded_by
+- type: scheduler.task_dispatched
+  trigger: 任务派发落位
+  payload:
+  - task_id
+  - agent_id
+  - candidate_count
+  - score
+- type: scheduler.dispatch_blocked
+  trigger: 派发被阻塞
+  payload:
+  - task_id
+  - reason_code
+  - rejected_candidate_count
+- type: scheduler.capability_matched
+  trigger: 能力匹配完成
+  payload:
+  - task_id
+  - required_capabilities
+  - matched_capabilities
+- type: scheduler.agent_overloaded
+  trigger: 智能体负载超限
+  payload:
+  - agent_id
+  - current_load
+  - max_concurrency
+- type: tool.spec_updated
+  trigger: 工具规格变更
+  payload:
+  - tool_id
+  - from_version
+  - to_version
+  - availability
+- type: release.candidate_created
+  trigger: 发布候选冻结
+  payload:
+  - release_id
+  - requirement_version_id
+  - zip_sha256
+  - item_count
+- type: release.verification_recorded
+  trigger: 成品包复验记录
+  payload:
+  - release_id
+  - zip_sha256
+  - target_environment
+  - passed
+- type: release.ready
+  trigger: 待签收
+  payload:
+  - release_id
+  - zip_sha256
+  - criterion_results
+- type: release.signed_off
+  trigger: CEO 签收
+  payload:
+  - release_id
+  - signoff_id
+  - decision
+  - reason
+- type: release.rejected
+  trigger: CEO 退回
+  payload:
+  - release_id
+  - decision
+  - reason
+  - required_changes
+- type: tool.availability_changed
+  trigger: 工具或实验室接入状态变化
+  payload:
+  - tool_id
+  - lab_id
+  - from
+  - to
+  - gap_reason
+- type: lab.registered
+  trigger: 学科能力登记
+  payload:
+  - lab_id
+  - discipline_code
+  - capability
+  - availability
+  - gap_reason
+- type: lab.activation_verified
+  trigger: 能力准入验证通过
+  payload:
+  - lab_id
+  - sample_ref
+  - verified_tool_version
+- type: integrity.violation_detected
+  trigger: 研究诚信控制命中
+  payload:
+  - rule
+  - subject_id
+  - object_id
+  - action
+- type: policy.access_revoked
+  trigger: 权限撤销
+  payload:
+  - subject_id
+  - scope
+  - effective_at
