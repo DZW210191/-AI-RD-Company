@@ -32,3 +32,6 @@ build/
 # 文档包的历史备份（保留当前版本 docx，不保留逐次编辑快照）
 AI-RD-Company-Development-Kit/_backup_20261128/
 AI-RD-Company-Development-Kit/_backup_preedit/
+
+# TypeScript 增量编译缓存
+*.tsbuildinfo

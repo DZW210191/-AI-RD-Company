@@ -1,0 +1,389 @@
+/* 界面样式。
+ *
+ * 颜色变量取自 03b 色板（INK 语义色），保证 React 面板与像素地图同源。
+ * 布局遵循 03「主界面布局」：顶栏、左侧区域切换、中央地图、右侧详情、
+ * 底部事件流抽屉。小屏幕下列表优先。
+ */
+
+:root {
+  --ink-primary: #24324a;
+  --ink-secondary: #5a6b80;
+  --ink-accent: #214e5a;
+  --ink-surface: #ffffff;
+  --ink-surface-alt: #f2f5f7;
+  --ink-border: #d7dee5;
+  --ink-running: #1f7a4d;
+  --ink-queued: #8a6a1f;
+  --ink-blocked: #a83232;
+  --ink-review: #214e5a;
+  --ink-idle: #6b7a8c;
+  --ink-offline: #8a8a8a;
+  --ink-ok: #1f7a4d;
+  --ink-warn: #b36a12;
+  --px-floor: #3a4757;
+
+  color-scheme: light;
+  font-family: "微软雅黑", "PingFang SC", system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--ink-surface-alt);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+/* ---------- 顶栏 ---------- */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 16px;
+  background: var(--ink-primary);
+  color: #fff;
+}
+
+.topbar__brand {
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.topbar__project code {
+  background: rgba(255, 255, 255, 0.14);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.topbar__search input {
+  padding: 3px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.topbar__status {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.topbar__status--open {
+  border-color: var(--ink-ok);
+}
+
+.topbar__status--error,
+.topbar__status--closed {
+  border-color: var(--ink-blocked);
+}
+
+.topbar .muted {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* ---------- 布局 ---------- */
+.layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 190px 1fr 340px;
+  min-height: 0;
+  gap: 1px;
+  background: var(--ink-border);
+}
+
+.side,
+.panel,
+.center {
+  background: var(--ink-surface);
+  overflow: auto;
+}
+
+.side {
+  padding: 12px;
+}
+
+.side__title {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.side ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.side__zoom {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.side__zoom .side__title {
+  width: 100%;
+}
+
+.center {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.map {
+  flex: 1;
+  min-height: 320px;
+  background: var(--px-floor);
+  image-rendering: pixelated;
+}
+
+.map--degraded {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.center__list {
+  max-height: 42%;
+  border-top: 1px solid var(--ink-border);
+  overflow: auto;
+  padding: 8px 12px;
+}
+
+/* ---------- 按钮 ---------- */
+.btn {
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid var(--ink-border);
+  border-radius: 3px;
+  background: var(--ink-surface-alt);
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.btn--on {
+  background: var(--ink-accent);
+  border-color: var(--ink-accent);
+  color: #fff;
+}
+
+.linkish {
+  font: inherit;
+  border: none;
+  background: none;
+  color: var(--ink-accent);
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+/* ---------- 面板 ---------- */
+.panel {
+  padding: 12px;
+}
+
+.panel__head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--ink-border);
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+
+.panel__head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.panel__head h2:focus-visible {
+  outline: 2px solid var(--ink-accent);
+}
+
+.panel__body h3 {
+  font-size: 14px;
+  margin: 14px 0 6px;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.kv dt {
+  color: var(--ink-secondary);
+}
+
+.kv dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.state {
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.state--att {
+  color: var(--ink-warn);
+}
+
+.muted {
+  color: var(--ink-secondary);
+}
+
+.error {
+  color: var(--ink-blocked);
+}
+
+.warn {
+  color: var(--ink-warn);
+}
+
+.pre {
+  white-space: pre-wrap;
+  background: var(--ink-surface-alt);
+  padding: 8px;
+  border-radius: 3px;
+}
+
+.runs,
+.evidence,
+.events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.runs li,
+.evidence li {
+  padding: 3px 0;
+  border-bottom: 1px dotted var(--ink-border);
+}
+
+/* ---------- 层级树 ---------- */
+.tree {
+  font-size: 13px;
+}
+
+.tree__title {
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.tree ul {
+  list-style: none;
+  margin: 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--ink-border);
+}
+
+.tree > ul {
+  padding-left: 0;
+  border-left: none;
+}
+
+.tree__node {
+  font: inherit;
+  border: none;
+  background: none;
+  padding: 2px 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink-primary);
+}
+
+.tree__node:focus-visible {
+  outline: 2px solid var(--ink-accent);
+}
+
+.tree__name {
+  font-weight: 600;
+}
+
+/* ---------- 事件抽屉 ---------- */
+.drawer {
+  background: var(--ink-surface);
+  border-top: 1px solid var(--ink-border);
+}
+
+.drawer__head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 12px;
+  flex-wrap: wrap;
+}
+
+.drawer__head label {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.drawer__body {
+  max-height: 220px;
+  overflow: auto;
+  padding: 0 12px 8px;
+}
+
+.events li {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 3px 0;
+  border-bottom: 1px dotted var(--ink-border);
+}
+
+.events__seq {
+  color: var(--ink-secondary);
+  min-width: 48px;
+}
+
+.events__text {
+  flex: 1;
+}
+
+/* ---------- 横幅 ---------- */
+.banner {
+  margin: 0;
+  padding: 6px 16px;
+}
+
+.banner--error {
+  background: #fdeaea;
+  color: var(--ink-blocked);
+}
+
+.banner--warn {
+  background: #fdf3e3;
+  color: var(--ink-warn);
+}
+
+/* ---------- 小屏：列表优先 ---------- */
+@media (max-width: 480px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .map {
+    min-height: 200px;
+  }
+}
