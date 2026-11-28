@@ -5,7 +5,7 @@ AI 研发公司（AI-RD-Company）的设计文档与平台实现。
 | 目录 | 内容 |
 |---|---|
 | `AI-RD-Company-Development-Kit/` | 11 份中文设计文档（docx）与生成源码 `_src/` |
-| `platform/` | 平台实现（FastAPI + SQLAlchemy），阶段 0–3 已完成 |
+| `AI-RD-Company-Platform/` | 平台实现（FastAPI + SQLAlchemy），阶段 0–3 已完成 |
 
 ## 设计文档索引
 
@@ -33,7 +33,7 @@ AI 研发公司（AI-RD-Company）的设计文档与平台实现。
 技术栈：Python 3.12、FastAPI、SQLAlchemy 2.x、SQLite（开发）/ PostgreSQL（部署）、Alembic 迁移。
 
 ```
-platform/
+AI-RD-Company-Platform/
   apps/api/          API 路由（严格对齐 06 契约，不新增端点）
   packages/db/       51 张表的 ORM 模型、种子数据、工具规格表
   packages/shared/   权限、任务状态机、调度、作业租约、事件、工具注册表
@@ -58,7 +58,7 @@ platform/
 ### 本地运行
 
 ```bash
-cd platform
+cd AI-RD-Company-Platform
 pip install -r requirements.txt        # 若存在
 python -m pytest tests/ -q             # 195 例
 python -m scripts.first_order          # 首单端到端，打印 A04/A05/A06 实测判定
