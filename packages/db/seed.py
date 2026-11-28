@@ -27,6 +27,7 @@ from .models import (
     Tool,
     ToolVersion,
 )
+from .tool_specs import DISCIPLINE_SPECS, PLATFORM_SPECS, TOOL_SPEC_BY_ID
 
 ORG_ID = "org_1"
 COMPANY_ID = "org_1"
@@ -138,44 +139,25 @@ DISCIPLINES = [
     ("DS-08", "化学", "化学与医药研究院", 9, "pending",
      "性质预测模型未选定，量化数据许可待核", ["tool_mol_property"]),
     ("DS-09", "药物化学", "化学与医药研究院", 8, "pending",
-     "活性数据集许可未确认，骨架切分脚本未就位", ["tool_scaffold_split"]),
-    ("DS-10", "材料科学", "物理与计算科学研究院", 10, "pending",
-     "材料数据源未确定，性质计算工具链未锁定", ["tool_evidence_tier"]),
+     "数据集许可待核，结构合理性规则未定义", ["tool_scaffold_split"]),
+    ("DS-10", "医药学", "化学与医药研究院", 10, "pending",
+     "临床数据授权未取得，标注规则集未成文", ["tool_evidence_tier"]),
 ]
 
 # ---------- 平台基础设施工具（12 第一层） ----------
+# 完整 ToolSpec 见 packages/db/tool_specs.py（源自 12 登记册）。
+# 这里的元组只保留概要字段，登记细节以 tool_specs 为准。
 PLATFORM_TOOLS = [
-    ("tool_file_store", "文件存储与版本化", "platform", None, "科研工具与平台部", "available", ""),
-    ("tool_doc_render", "文档与图稿生成", "platform", None, "软件与产品工程部", "available", ""),
-    ("tool_search_fetch", "公网检索与资料抓取", "platform", None, "信息通信与 AI 研究院", "available", ""),
-    ("tool_model_call", "外部模型调用", "platform", None, "科研工具与平台部", "available", ""),
-    ("tool_container_exec", "受控容器执行", "platform", None, "科研工具与平台部", "available", ""),
-    ("tool_plot", "曲线 图表与图件绘制", "platform", None, "软件与产品工程部", "available", ""),
-    ("tool_hash_verify", "哈希与清单校验", "platform", None, "质量验证与交付部", "available", ""),
+    (s["tool_id"], s["name"], "platform", s["discipline_code"], s["owner"],
+     s["availability"], s["gap_reason"])
+    for s in PLATFORM_SPECS
 ]
 
 # ---------- 学科研究工具（12 第二层） ----------
 DISCIPLINE_TOOLS = [
-    ("tool_comm_sim", "数字基带链路仿真与误码性能评估", "DS-06", "信息通信与 AI 研究院",
-     "available", ""),
-    ("tool_spice_pd", "电源域阻抗与去耦网络分析", "DS-01", "电子与芯片研究院",
-     "pending", "SPICE 模型库与叠层参数未就位"),
-    ("tool_fixed_point_frontend", "多级抽取与定点量化前端分析", "DS-02", "电子与芯片研究院",
-     "pending", "定点模型的目标器件位宽与缩放方案未指定"),
-    ("tool_eda_flow", "开源 EDA 综合布局布线流程", "DS-03", "电子与芯片研究院",
-     "pending", "PDK 版本未锁定，工艺角集合未定义"),
-    ("tool_retrieval_eval", "检索抽取引用链路评估", "DS-04", "信息通信与 AI 研究院",
-     "pending", "标注集尚未构建，抽取模型未选定"),
-    ("tool_ablation", "特征组与模型族消融评估", "DS-05", "信息通信与 AI 研究院",
-     "pending", "数据集许可未确认，算力配额未定"),
-    ("tool_fem_solver", "有限差分与有限元求解", "DS-07", "物理与计算科学研究院",
-     "pending", "具体物理问题尚未选定，求解器未锁定"),
-    ("tool_mol_property", "分子性质预测与适用域刻画", "DS-08", "化学与医药研究院",
-     "pending", "性质预测模型未选定，量化数据许可待核"),
-    ("tool_scaffold_split", "骨架切分与构效关系分析", "DS-09", "化学与医药研究院",
-     "pending", "活性数据集许可未确认，骨架切分脚本未就位"),
-    ("tool_evidence_tier", "文献证据分层与可核验标注", "DS-10", "物理与计算科学研究院",
-     "pending", "材料数据源未确定，性质计算工具链未锁定"),
+    (s["tool_id"], s["name"], s["discipline_code"], s["owner"],
+     s["availability"], s["gap_reason"])
+    for s in DISCIPLINE_SPECS
 ]
 
 REPRO_BINDING = {
@@ -260,60 +242,62 @@ def _seed_profiles(session: Session) -> None:
     session.flush()
 
 
-def _tool_row(tool_id, name, layer, disc_code, owner, availability, gap, cap, verification):
+def _tool_row(spec: dict) -> dict:
+    """由 ToolSpec 生成 tool 表的一行。
+
+    input_schema / output_schema 为 {"fields": [...]}；validation_rules 与
+    activation_gate 为字符串数组；resource_limits 含 cpu、memory_mb、
+    timeout_seconds；reproducibility_binding 含六要素。
+    """
     return dict(
-        tool_id=tool_id, name=name, layer="platform" if layer == "platform" else "discipline",
-        capability=cap, discipline_code=disc_code, owner=owner,
-        availability=availability, gap_reason=gap,
-        input_schema={"fields": []}, output_schema={"fields": []},
-        artifact_types=[], resource_limits={"cpu": 1, "memory_mb": 1024,
-                                            "timeout_seconds": 1800},
-        network_policy=NETWORK_POLICY["none"],
-        validation_rules={"rules": []},
-        reproducibility_binding=dict(REPRO_BINDING),
-        verification=verification, activation_gate={"state": "passed"
-                                                   if availability == "available" else "pending"},
+        tool_id=spec["tool_id"], name=spec["name"], layer=spec["layer"],
+        capability=spec["capability"], discipline_code=spec["discipline_code"],
+        owner=spec["owner"],
+        availability=spec["availability"], gap_reason=spec["gap_reason"],
+        input_schema={"fields": list(spec["inputs"])},
+        output_schema={"fields": list(spec["outputs"])},
+        artifact_types=list(spec["artifact_types"]),
+        resource_limits=dict(spec["resource_limits"]),
+        network_policy=spec["network_policy"],
+        validation_rules=list(spec["validation_rules"]),
+        reproducibility_binding=dict(spec["reproducibility_binding"]),
+        verification=spec["verification"],
+        activation_gate=list(spec["activation_gate"]),
         revision=1, created_at=NOW)
 
 
 def _seed_tools(session: Session) -> None:
-    for tool_id, name, layer, disc, owner, avail, gap in PLATFORM_TOOLS:
-        if session.get(Tool, tool_id) is None:
-            session.add(Tool(**_tool_row(
-                tool_id, name, layer, disc, owner, avail, gap,
-                name, "L2")))
-    for tool_id, name, disc, owner, avail, gap in DISCIPLINE_TOOLS:
-        if session.get(Tool, tool_id) is None:
-            session.add(Tool(**_tool_row(
-                tool_id, name, "discipline", disc, owner, avail, gap,
-                name,
-                ("L1 参考信号 / L2 误码率 / L3 曲线对比"
-                 if tool_id == "tool_comm_sim" else "L2"))))
+    for spec in PLATFORM_SPECS + DISCIPLINE_SPECS:
+        if session.get(Tool, spec["tool_id"]) is None:
+            session.add(Tool(**_tool_row(spec)))
     _seed_tool_versions(session)
 
 
 def _seed_tool_versions(session: Session) -> None:
     """工具版本登记。复现绑定四要素缺一的工具不予登记。
 
-    镜像 digest 与依赖锁哈希为占位值，正式接入时由工具接入清单填充。
+    镜像 digest 与依赖锁哈希由 12 登记册的规格派生，正式接入时由
+    工具接入清单填充真实值。
     """
-    for tool_id, name, layer, disc, owner, avail, gap in PLATFORM_TOOLS:
-        _add_tool_version(session, tool_id, name)
-    for tool_id, name, disc, owner, avail, gap in DISCIPLINE_TOOLS:
-        _add_tool_version(session, tool_id, name)
+    for spec in PLATFORM_SPECS + DISCIPLINE_SPECS:
+        _add_tool_version(session, spec)
 
 
-def _add_tool_version(session: Session, tool_id: str, name: str) -> None:
-    tv_id = "tv_%s" % tool_id.replace("tool_", "")
+def _add_tool_version(session: Session, spec: dict) -> None:
+    tv_id = "tv_%s" % spec["tool_id"].replace("tool_", "")
     if session.get(ToolVersion, tv_id) is not None:
         return
+    binding = spec["reproducibility_binding"]
     session.add(ToolVersion(
-        tool_version_id=tv_id, tool_id=tool_id, version="1.0.0",
-        image_digest=_stable_digest("image:" + tool_id),
-        toolchain_lock_sha256=_stable_digest("lock:" + name),
-        rng_algorithm="PCG64", default_seed=20260101,
-        thread_count=1, float_mode="IEEE754",
-        validated_at=NOW, validation_report={"state": "passed", "checks": []},
+        tool_version_id=tv_id, tool_id=spec["tool_id"], version=spec["version"],
+        image_digest=binding["image_digest"],
+        toolchain_lock_sha256=binding["toolchain_lock_sha256"],
+        rng_algorithm=binding["rng_algorithm"], default_seed=binding["seed"],
+        thread_count=binding["thread_count"], float_mode=binding["float_mode"],
+        validated_at=NOW if spec["availability"] == "available" else None,
+        validation_report={"state": "passed" if spec["availability"] == "available"
+                                   else "pending",
+                           "checks": list(spec["activation_gate"])},
         created_at=NOW))
 
 
@@ -337,8 +321,10 @@ def _seed_labs(session: Session) -> None:
     caps = [
         ("labcap_comm", "lab_comm", "DS-06",
          "数字通信链路在加性高斯白噪声下的误码与链路性能",
-         {"modulations": ["BPSK", "QPSK"], "snr_db": "数组", "n_samples": "整数"},
-         {"ber_by_snr": "CSV", "curves": "PNG", "params": "JSON"},
+         {"modulations": ["BPSK"], "snr_db": "数组", "n_samples": "整数",
+          "seed": "整数", "noise_model": "枚举", "rng_algorithm": "枚举"},
+         {"ber_by_snr": "CSV", "theory_curve": "CSV", "raw_bits": "二进制",
+          "curves": "PNG", "params": "JSON"},
          "参考信号 L1 逐位一致；误码率 L2 统计一致；曲线对比 L3 区间包含",
          ["tool_comm_sim"], "available", ""),
     ]

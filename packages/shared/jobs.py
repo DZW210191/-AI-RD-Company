@@ -242,8 +242,32 @@ def reclaim_expired(session: Session, job_id: str | None = None) -> list[str]:
             job.not_before = now()
         session.flush()
         _mark_partial_outputs(session, job)
+        _emit_timeout_event(session, job, lease)
         reclaimed.append(job.job_id)
     return reclaimed
+
+
+def _emit_timeout_event(session: Session, job: Job, lease: JobLease) -> None:
+    """租约超时回收时发 run.timeout 事件。
+
+    limit 为租约时长（秒），elapsed 为实际占用时长（秒）。
+    """
+    from packages.db.models import Task
+
+    run = session.execute(
+        select(Run).where(Run.job_id == job.job_id)
+        .order_by(Run.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+    if run is None:
+        return
+    task = session.get(Task, job.task_id)
+    project_id = resolve_event_project(session, task.project_id if task is not None else None)
+    limit = int((_as_utc(lease.expires_at) - _as_utc(lease.created_at)).total_seconds())
+    elapsed = int((_as_utc(lease.expires_at) - _as_utc(run.started_at)).total_seconds())
+    append_event(session, project_id=project_id, type="run.timeout",
+                 actor_id="service:" + (lease.worker_id or "unknown"),
+                 payload={"run_id": run.run_id, "limit": limit,
+                          "elapsed": elapsed})
 
 
 def _mark_partial_outputs(session: Session, job: Job) -> None:

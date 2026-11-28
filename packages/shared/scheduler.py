@@ -80,11 +80,20 @@ class DispatchResult:
 
 
 def hard_filter(task: DispatchTask, candidates: Iterable[Candidate],
-                weights: dict[str, float] | None = None) -> tuple[list[Candidate], list[Candidate]]:
-    """第一步：硬过滤。返回 (通过, 被排除)。"""
+                weights: dict[str, float] | None = None,
+                tools: dict | None = None) -> tuple[list[Candidate], list[Candidate]]:
+    """第一步：硬过滤。返回 (通过, 被排除)。
+
+    除岗位自身条件外，还校验任务所需工具本身的 availability：
+    未接入（pending）的工具不得被选用，候选一律排除（T04）。
+    """
     passed: list[Candidate] = []
     rejected: list[Candidate] = []
+    unavailable_tools = _unavailable_tools(task, tools)
     for c in candidates:
+        if unavailable_tools:
+            rejected.append(c)
+            continue
         if c.availability != "available":
             rejected.append(c)
             continue
@@ -115,6 +124,21 @@ def hard_filter(task: DispatchTask, candidates: Iterable[Candidate],
                 continue
         passed.append(c)
     return passed, rejected
+
+
+def _unavailable_tools(task: DispatchTask, tools: dict | None) -> list[str]:
+    """返回任务所需但当前不可用的工具清单。
+
+    未登记的工具同样视为不可用。
+    """
+    if not task.required_tools or not tools:
+        return []
+    out = []
+    for tid in task.required_tools:
+        t = tools.get(tid)
+        if t is None or (t.availability or "") != "available":
+            out.append(tid)
+    return out
 
 
 def independence_violation(task: DispatchTask, candidate: Candidate) -> str | None:
@@ -171,10 +195,11 @@ def soft_score(task: DispatchTask, candidates: list[Candidate],
 def dispatch(session: Session, task: DispatchTask, candidates: list[Candidate],
              weights: dict[str, float] | None = None) -> DispatchResult:
     """三步派发。落位与作业创建在同一事务内。"""
-    passed, rejected = hard_filter(task, candidates, weights)
+    tools = session_tools(session)
+    passed, rejected = hard_filter(task, candidates, weights, tools)
 
     if not passed:
-        reason = _block_reason(task, candidates, session_tools(session))
+        reason = _block_reason(task, candidates, tools)
         return DispatchResult(dispatched=False, reason_code=reason[0],
                               message=reason[1], rejected=len(rejected))
 

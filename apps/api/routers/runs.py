@@ -26,6 +26,7 @@ from packages.db.session import get_db
 from packages.shared.audit import record_audit
 from packages.shared.core import iso, now
 from packages.shared.errors import ApiError
+from packages.shared.events import append_event, resolve_event_project
 from packages.shared.jobs import (
     cancel_job,
     get_run,
@@ -153,11 +154,11 @@ def get_task_runs(task_id: str, cursor: str | None = None,
     rows = list_runs_for_task(session, task_id)
     total = len(rows)
     page = rows[offset:offset + 100]
-    return {"items": [_run_item(r) for r in page], "total": total,
+    return {"items": [_run_item(r, session) for r in page], "total": total,
             "meta": {"next_cursor": encode_cursor({"offset": offset + len(page)})}}
 
 
-def _run_item(r: Run) -> dict:
+def _run_item(r: Run, session: Session) -> dict:
     return {"run_id": r.run_id, "task_id": r.task_id, "attempt": r.attempt,
             "tool_id": r.tool_id, "tool_version": r.tool_version,
             "status": _run_status(r),
@@ -167,9 +168,32 @@ def _run_item(r: Run) -> dict:
             "input_digests": list(r.input_digests or []),
             "output_refs": list(r.output_refs or []),
             "validation_results": list(r.validation_results or []),
-            "repro_binding": {"rng_algorithm": r.rng_algorithm, "seed": r.seed,
-                              "runtime_digest": r.runtime_digest},
+            "repro_binding": _repro_binding(r, session),
             "started_at": iso(r.started_at), "ended_at": iso(r.finished_at)}
+
+
+def _repro_binding(r: Run, session: Session) -> dict:
+    """复现绑定六要素。
+
+    随机算法与种子取运行记录本身（实际值优先），镜像 digest、依赖锁哈希、
+    线程数与浮点模式取所引用的工具版本记录。缺项即为不可复现，不补默认值。
+    """
+    binding = {
+        "rng_algorithm": r.rng_algorithm or None,
+        "seed": r.seed,
+        "image_digest": None,
+        "toolchain_lock_sha256": None,
+        "thread_count": None,
+        "float_mode": None,
+    }
+    if r.tool_version_id:
+        tv = session.get(ToolVersion, r.tool_version_id)
+        if tv is not None:
+            binding["image_digest"] = tv.image_digest
+            binding["toolchain_lock_sha256"] = tv.toolchain_lock_sha256
+            binding["thread_count"] = tv.thread_count
+            binding["float_mode"] = tv.float_mode
+    return binding
 
 
 def _run_status(r: Run) -> str:
@@ -191,7 +215,7 @@ def get_run_detail(run_id: str, session: Session = Depends(get_db),
     t = session.get(Task, r.task_id)
     if t is not None:
         principal.require_project(t.project_id)
-    return _run_item(r)
+    return _run_item(r, session)
 
 
 @router.get("/runs/{run_id}/logs")
@@ -229,7 +253,7 @@ def get_run_evidence(run_id: str, session: Session = Depends(get_db),
                 "source_ref": e.source_ref,
                 "artifact_version_id": e.artifact_version_id,
                 "criterion_id": e.criterion_id,
-                "created_at": iso(e.created_at)}
+                "registered_at": iso(e.created_at)}
         (partial if e.kind.startswith("partial:") else valid).append(item)
     return {"items": valid, "partial": partial}
 
@@ -286,8 +310,6 @@ def get_tool_spec(tool_id: str, session: Session = Depends(get_db),
         binding.setdefault("toolchain_lock_sha256", tv.toolchain_lock_sha256)
         binding.setdefault("thread_count", tv.thread_count)
         binding.setdefault("float_mode", tv.float_mode)
-    gate = t.activation_gate or {}
-    rules = gate.get("rules") if isinstance(gate, dict) else gate
     return {"tool_id": t.tool_id, "version": tv.version if tv else None,
             "capability": t.capability, "layer": t.layer, "owner": t.owner,
             "discipline_code": t.discipline_code,
@@ -295,11 +317,11 @@ def get_tool_spec(tool_id: str, session: Session = Depends(get_db),
             "artifact_types": list(t.artifact_types or []),
             "resource_limits": t.resource_limits or {},
             "network_policy": t.network_policy,
-            "validation_rules": t.validation_rules or {},
+            "validation_rules": list(t.validation_rules or []),
             "reproducibility_binding": binding,
             "verification": t.verification,
             "availability": t.availability, "gap_reason": t.gap_reason,
-            "activation_gate": rules or []}
+            "activation_gate": list(t.activation_gate or [])}
 
 
 # ---------- 实验室 ----------
@@ -413,10 +435,38 @@ def post_lab_activation_verify(lab_id: str, payload: dict[str, Any],
     lab.status = availability
     if availability == "pending":
         lab.gap_reason = lab.gap_reason or "准入验证未通过"
-    session.flush()
 
+    # 一致性自检：实验室能力的 availability 必须与其依赖工具的
+    # availability 推导一致。不一致时以工具状态为准，并把缺口写入
+    # gap_reason（T05）。
+    consistency_results = []
+    consistent = True
     for cap in caps:
-        cap.availability = availability
+        linked = list(cap.linked_tool_ids or [])
+        if not linked:
+            derived = "pending"
+        else:
+            states = []
+            for tid in linked:
+                t = session.get(Tool, tid)
+                states.append(t.availability if t is not None else "missing")
+            derived = "available" if all(s == "available" for s in states) else "pending"
+        cap.availability = derived
+        ok = derived == availability
+        consistent = consistent and ok
+        consistency_results.append({
+            "check": "capability_tool_consistency",
+            "capability_id": cap.lab_capability_id,
+            "linked_tool_ids": linked,
+            "expected": availability,
+            "observed": derived,
+            "passed": ok,
+        })
+        if not ok:
+            cap.gap_reason = ("实验室能力 %s 的可用性与依赖工具状态不一致，"
+                              "以工具状态为准" % cap.lab_capability_id)
+    if not consistent:
+        lab.gap_reason = "实验室能力可用性与依赖工具状态不一致，已以工具状态为准"
     session.flush()
 
     avail = session.execute(
@@ -442,9 +492,30 @@ def post_lab_activation_verify(lab_id: str, payload: dict[str, Any],
     record_audit(session, project_id=None, actor_id=principal.actor_id,
                  action="lab.activation_verify", subject_type="lab",
                  subject_id=lab_id, detail={"availability": availability})
+
+    if availability == "available":
+        versions = []
+        for tid in tool_ids:
+            tv = session.execute(
+                select(ToolVersion)
+                .where(ToolVersion.tool_id == tid)
+                .order_by(ToolVersion.created_at.desc()).limit(1)
+            ).scalar_one_or_none()
+            if tv is not None:
+                versions.append(tv.version)
+        verified_tool_version = versions[0] if len(versions) == 1 else None
+        append_event(session, project_id=resolve_event_project(session, None),
+                     type="lab.activation_verified",
+                     actor_id=principal.actor_id,
+                     payload={"lab_id": lab_id, "sample_ref": sample_ref,
+                              "verified_tool_version": verified_tool_version})
+    else:
+        verified_tool_version = None
+
     return {"lab_id": lab_id, "availability": availability,
-            "gate_results": gate_results,
-            "verified_tool_version": None, "verified_at": iso(now())}
+            "gate_results": gate_results + consistency_results,
+            "verified_tool_version": verified_tool_version,
+            "verified_at": iso(now())}
 
 
 # ---------- 产物 ----------
@@ -465,11 +536,19 @@ def get_artifacts(project_id: str | None = None, type: str | None = None,
         stmt.order_by(Artifact.created_at.desc()).offset(offset).limit(100)
     ).scalars())
     return {"items": [{"artifact_id": a.artifact_id, "type": a.type,
-                        "title": a.title,
-                        "current_version_id": a.current_version_id,
+                        "name": a.title,
+                        "latest_version": _latest_version_no(session, a),
                         "created_at": iso(a.created_at)} for a in rows],
             "total": int(total),
             "meta": {"next_cursor": encode_cursor({"offset": offset + len(rows)})}}
+
+
+def _latest_version_no(session: Session, a: Artifact) -> int | None:
+    """最新版本号。无版本时为 None。"""
+    if not a.current_version_id:
+        return None
+    av = session.get(ArtifactVersion, a.current_version_id)
+    return av.version_no if av is not None else None
 
 
 @router.get("/artifacts/{artifact_id}")
@@ -483,11 +562,13 @@ def get_artifact_detail(artifact_id: str, session: Session = Depends(get_db),
         select(ArtifactVersion).where(ArtifactVersion.artifact_id == artifact_id)
         .order_by(ArtifactVersion.version_no.desc())).scalars())
     return {"artifact_id": a.artifact_id, "type": a.type, "name": a.title,
-            "versions": [{"artifact_version_id": v.artifact_version_id,
+            "versions": [{"version_id": v.artifact_version_id,
+                          "artifact_version_id": v.artifact_version_id,
                           "version_no": v.version_no, "media_type": v.media_type,
                           "role": v.role, "sha256": v.sha256,
                           "size_bytes": v.size_bytes, "data_level": v.data_level,
                           "produced_by_run_id": v.produced_by_run_id,
+                          "created_by": a.created_by,
                           "created_at": iso(v.created_at)} for v in versions],
             "latest_version_id": a.current_version_id}
 
