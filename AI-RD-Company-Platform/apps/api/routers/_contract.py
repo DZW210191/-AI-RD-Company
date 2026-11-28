@@ -72,9 +72,17 @@ def _rewrite_endpoint(func: Callable[..., Any], path: str) -> Callable[..., Any]
         params.append(p.replace(name=new_name) if new_name != name else p)
     new_sig = sig.replace(parameters=params)
 
-    @functools.wraps(func)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **{remap.get(k, k): v for k, v in kwargs.items()})
+    if inspect.iscoroutinefunction(func):
+        # 异步端点必须保持异步：若包成同步函数，FastAPI 会把它丢进线程池，
+        # 拿到的是一个未 await 的协程，SSE 之类的流式响应会直接失败。
+        @functools.wraps(func)
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return await func(*args, **{remap.get(k, k): v
+                                        for k, v in kwargs.items()})
+    else:
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return func(*args, **{remap.get(k, k): v for k, v in kwargs.items()})
 
     wrapper.__signature__ = new_sig  # type: ignore[attr-defined]
     return wrapper
