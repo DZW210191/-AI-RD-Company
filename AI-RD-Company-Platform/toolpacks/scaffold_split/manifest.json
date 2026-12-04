@@ -1,0 +1,30 @@
+{
+  "tool_id": "tool_scaffold_split",
+  "version": "1.0.0",
+  "entry": "toolpacks.scaffold_split.main",
+  "cli": "toolpacks/scaffold_split/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "scaffold_cv.csv",
+    "transition_candidates.csv",
+    "applicability.csv",
+    "domain_plot.png",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "scaffold_cv.csv", "type": "csv", "title": "骨架交叉验证结果", "media_type": "text/csv", "role": "evidence"},
+    {"file": "transition_candidates.csv", "type": "csv", "title": "跃迁候选表与评分", "media_type": "text/csv", "role": "evidence"},
+    {"file": "applicability.csv", "type": "csv", "title": "适用域分析逐样本明细", "media_type": "text/csv", "role": "evidence"},
+    {"file": "domain_plot.png", "type": "png", "title": "适用域分析图", "media_type": "image/png", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "参数与判定结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}
