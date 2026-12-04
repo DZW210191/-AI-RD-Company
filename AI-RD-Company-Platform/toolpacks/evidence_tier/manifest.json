@@ -1,0 +1,32 @@
+{
+  "tool_id": "tool_evidence_tier",
+  "version": "1.0.0",
+  "entry": "toolpacks.evidence_tier.main",
+  "cli": "toolpacks/evidence_tier/main.py",
+  "network_policy": "restricted",
+  "outputs": [
+    "tier_stats.csv",
+    "conflicts.csv",
+    "annotations.csv",
+    "kappa.csv",
+    "guideline.docx",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "tier_stats.csv", "type": "csv", "title": "证据分层统计", "media_type": "text/csv", "role": "evidence"},
+    {"file": "conflicts.csv", "type": "csv", "title": "冲突案例集与说明", "media_type": "text/csv", "role": "evidence"},
+    {"file": "annotations.csv", "type": "csv", "title": "标注记录", "media_type": "text/csv", "role": "evidence"},
+    {"file": "kappa.csv", "type": "csv", "title": "一致性（Kappa）统计", "media_type": "text/csv", "role": "evidence"},
+    {"file": "guideline.docx", "type": "docx", "title": "标注指南", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "系统评价报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "参数与判定结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}
