@@ -227,11 +227,13 @@ def register_tool_version(session: Session, tool_id: str, version: str, *,
     return tv
 
 
-def _demote_labs(session: Session, tool_id: str, *, actor_id: str) -> None:
-    """工具回落 pending 时，依赖它的实验室能力同步回落。
+def _sync_labs(session: Session, tool_id: str, *, actor_id: str) -> None:
+    """按依赖工具的当前状态重算实验室能力与实验室的接入状态。
 
     12 文档第五章：实验室能力的 availability 由其依赖工具的 availability
     推导；能力的 gap_reason 汇总自各工具的 gap_reason。
+
+    推导而非复制 —— 一个能力可能依赖多个工具，只有全部可用才算可用。
     """
     from packages.db.models import CapabilityAvailability, Lab, LabCapability
 
@@ -241,15 +243,19 @@ def _demote_labs(session: Session, tool_id: str, *, actor_id: str) -> None:
         gaps = []
         for tid in (cap.linked_tool_ids or []):
             t = session.get(Tool, tid)
-            if t is not None and t.availability != "available":
+            if t is None:
+                gaps.append("%s: 未登记" % tid)
+            elif t.availability != "available":
                 gaps.append("%s: %s" % (tid, t.gap_reason or t.availability))
-        cap.availability = "pending"
-        cap.gap_reason = "；".join(gaps) or "工具版本升级后需重新准入验证"
+        derived = "available" if not gaps else "pending"
+
+        cap.availability = derived
+        cap.gap_reason = "" if derived == "available" else "；".join(gaps)
         session.flush()
 
         lab = session.get(Lab, cap.lab_id)
         if lab is not None:
-            lab.status = "pending"
+            lab.status = derived
             lab.gap_reason = cap.gap_reason
             session.flush()
 
@@ -261,22 +267,27 @@ def _demote_labs(session: Session, tool_id: str, *, actor_id: str) -> None:
         if avail is None:
             avail = CapabilityAvailability(
                 availability_id=new_id("avail_"), subject_type="lab",
-                subject_id=cap.lab_id, availability="pending",
+                subject_id=cap.lab_id, availability=derived,
                 gap_reason=cap.gap_reason, verified_at=None,
                 verified_tool_version=None, sample_ref=None, updated_at=now())
             session.add(avail)
         else:
-            avail.availability = "pending"
+            avail.availability = derived
             avail.gap_reason = cap.gap_reason
-            avail.verified_at = None
+            avail.verified_at = now() if derived == "available" else None
             avail.updated_at = now()
         session.flush()
 
-        append_event(session, project_id=resolve_event_project(session, None),
-                     type="tool.availability_changed", actor_id=actor_id,
-                     payload={"tool_id": tool_id, "lab_id": cap.lab_id,
-                              "from": "available", "to": "pending",
-                              "gap_reason": cap.gap_reason})
+
+def _promote_labs(session: Session, tool_id: str, *, actor_id: str) -> None:
+    """工具转为 available 时，依赖它的实验室能力按推导结果同步。"""
+    _sync_labs(session, tool_id, actor_id=actor_id)
+
+
+def _demote_labs(session: Session, tool_id: str, *, actor_id: str) -> None:
+    """工具回落 pending 时，依赖它的实验室能力同步回落。"""
+    _sync_labs(session, tool_id, actor_id=actor_id)
+
 
 
 def set_availability(session: Session, tool_id: str, availability: str, *,
@@ -324,11 +335,68 @@ def set_availability(session: Session, tool_id: str, availability: str, *,
                  payload={"tool_id": tool_id, "lab_id": None,
                           "from": previous, "to": availability,
                           "gap_reason": tool.gap_reason or ""})
+
+    # 工具与依赖它的实验室能力必须同向变更。只在降级时同步会让三处状态
+    # 互相矛盾 —— 工具 available、能力 pending、登记册仍写 pending，
+    # 谁也不知道该信哪个。
+    if previous != "available" and availability == "available":
+        _promote_labs(session, tool_id, actor_id=actor_id)
+    elif previous == "available" and availability != "available":
+        _demote_labs(session, tool_id, actor_id=actor_id)
     return tool
+
+
+def sync_spec_availability(session: Session, *, actor_id: str,
+                            apply: bool = False) -> dict[str, Any]:
+    """把存量库的工具接入状态对齐到当前登记规格。
+
+    种子只写「不存在的行」，规格改了就够不到存量库。规格从 pending 改成
+    available 之后，老库里的工具永远停在 pending —— 分解时 _runnable_tools
+    只取 available，模型看不到这些工具包，学科岗位永远派不到活。
+
+    只对齐一种情形：**种子遗留**。判定依据是 revision == 1 且当前状态是
+    pending —— revision 大于 1 说明这个工具经历过版本升级或人工变更，
+    它回落 pending 是有意的，不该被规格覆盖。
+
+    规格本身写着 pending 的工具不动：那些是真的缺前置条件（模型库未就位、
+    数据许可未取得），不是登记漂移。
+
+    返回 {"diffs": [...], "applied": n}。
+    """
+    from packages.db.tool_specs import get_spec
+
+    diffs: list[dict[str, Any]] = []
+    for tool in session.execute(select(Tool)).scalars():
+        spec = get_spec(tool.tool_id)
+        if spec is None:
+            continue
+        target = spec.get("availability") or ""
+        if target != "available":
+            continue
+        if tool.availability == "available":
+            continue
+        if tool.availability != "pending" or int(tool.revision or 1) != 1:
+            continue
+        diffs.append({
+            "tool_id": tool.tool_id,
+            "current": tool.availability,
+            "spec": target,
+            "current_gap_reason": tool.gap_reason or "",
+            "spec_gap_reason": spec.get("gap_reason") or "",
+        })
+
+    applied = 0
+    if apply:
+        for d in diffs:
+            set_availability(session, d["tool_id"], "available",
+                             actor_id=actor_id, gap_reason="")
+            applied += 1
+    return {"diffs": diffs, "applied": applied}
 
 
 __all__ = ["REPRO_FIELDS", "get_tool", "latest_tool_version",
            "resolve_tool_version", "is_computational", "assert_tool_usable",
            "repro_binding_of", "missing_repro_fields",
            "assert_repro_binding_complete", "validate_params",
-           "assert_params_valid", "register_tool_version", "set_availability"]
+           "assert_params_valid", "register_tool_version", "set_availability",
+           "sync_spec_availability"]

@@ -108,6 +108,17 @@ def cmd_availability(args) -> int:
     return 0
 
 
+def cmd_sync_spec(args) -> int:
+    """把存量库的工具接入状态对齐到当前登记规格。"""
+    from packages.db.session import session_scope
+    from packages.shared.tool_registry import sync_spec_availability
+
+    with session_scope() as s:
+        out = sync_spec_availability(s, actor_id=ACTOR, apply=args.apply)
+    _dump({"applied": out["applied"], "diffs": out["diffs"]})
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scripts.tool_admin",
                                      description="工具登记运维入口")
@@ -136,6 +147,12 @@ def main(argv: list[str] | None = None) -> int:
     p_av.add_argument("availability", choices=["available", "pending", "blocked"])
     p_av.add_argument("--gap-reason", default="")
     p_av.set_defaults(func=cmd_availability)
+
+    p_sync = sub.add_parser(
+        "sync-spec", help="把存量库的工具接入状态对齐到当前登记规格")
+    p_sync.add_argument("--apply", action="store_true",
+                        help="实际写入；缺省只报差异")
+    p_sync.set_defaults(func=cmd_sync_spec)
 
     args = parser.parse_args(argv)
     return args.func(args)

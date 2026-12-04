@@ -293,6 +293,97 @@ def test_t08_upgrade_demotes_tool_and_labs(session):
     assert session.get(Tool, "tool_comm_sim").availability == "available"
 
 
+def test_tool_promote_syncs_labs_upward(session):
+    """工具转为 available 时，依赖它的实验室能力必须同步转为 available。
+
+    只在降级时同步会让三处状态互相矛盾：工具 available、能力 pending、
+    登记册仍写 pending —— 谁也不知道该信哪个。
+    """
+    from packages.db.models import CapabilityAvailability, Lab, LabCapability, Tool
+    from packages.shared.tool_registry import set_availability
+    from sqlalchemy import select
+
+    # 造一处「工具 pending、能力却标着 available」的不一致
+    tool = session.get(Tool, "tool_comm_sim")
+    tool.availability = "pending"
+    tool.gap_reason = "人工回落"
+    cap = session.execute(select(LabCapability)).scalars().first()
+    cap.availability = "available"
+    cap.gap_reason = ""
+    session.commit()
+
+    set_availability(session, "tool_comm_sim", "available",
+                     actor_id="service:tooladmin", sample_ref="s1")
+    session.commit()
+    session.expire_all()
+
+    cap2 = session.get(LabCapability, cap.lab_capability_id)
+    assert cap2.availability == "available", \
+        "工具已 available，依赖它的能力却是 %s" % cap2.availability
+    lab = session.get(Lab, cap2.lab_id)
+    assert lab.status == "available"
+    avail = session.execute(
+        select(CapabilityAvailability)
+        .where(CapabilityAvailability.subject_type == "lab",
+               CapabilityAvailability.subject_id == cap2.lab_id)
+    ).scalar_one()
+    assert avail.availability == "available"
+
+
+def test_sync_spec_availability_repairs_seed_drift(session):
+    """规格改成 available 后，存量库里 pending 的工具必须能被对齐回来。
+
+    种子只写「不存在的行」，规格改了够不到存量库 —— 分解时只取
+    available 的工具，模型看不到这些工具包，学科岗位永远派不到活。
+    """
+    from packages.db.models import Tool
+    from packages.shared.tool_registry import sync_spec_availability
+
+    # 模拟存量库遗留：规格 available，库里还是 pending，revision 仍是种子值
+    tool = session.get(Tool, "tool_fixed_point_frontend")
+    tool.availability = "pending"
+    tool.gap_reason = "种子遗留"
+    tool.revision = 1
+    session.commit()
+
+    out = sync_spec_availability(session, actor_id="service:tooladmin")
+    ids = [d["tool_id"] for d in out["diffs"]]
+    assert "tool_fixed_point_frontend" in ids
+    assert out["applied"] == 0, "不带 apply 不应写库"
+
+    out = sync_spec_availability(session, actor_id="service:tooladmin",
+                                  apply=True)
+    assert out["applied"] >= 1
+    session.commit()
+    session.expire_all()
+    assert session.get(Tool, "tool_fixed_point_frontend").availability == "available"
+
+
+def test_sync_spec_availability_leaves_deliberate_downgrades_alone(session):
+    """人工回落或版本升级过的工具不得被规格覆盖。"""
+    from packages.db.models import Tool
+    from packages.shared.tool_registry import sync_spec_availability
+
+    tool = session.get(Tool, "tool_fixed_point_frontend")
+    tool.availability = "pending"
+    tool.gap_reason = "版本升级后需重新准入验证"
+    tool.revision = 3
+    session.commit()
+
+    out = sync_spec_availability(session, actor_id="service:tooladmin")
+    ids = [d["tool_id"] for d in out["diffs"]]
+    assert "tool_fixed_point_frontend" not in ids
+
+    # 规格本身就是 pending 的工具（真缺前置条件）也不动
+    tool2 = session.get(Tool, "tool_fem_solver")
+    tool2.availability = "pending"
+    tool2.revision = 1
+    session.commit()
+    out = sync_spec_availability(session, actor_id="service:tooladmin")
+    ids = [d["tool_id"] for d in out["diffs"]]
+    assert "tool_fem_solver" not in ids
+
+
 # ---------- T09 版本不匹配可检 ----------
 
 def test_t09_unregistered_version_is_stale(session):
