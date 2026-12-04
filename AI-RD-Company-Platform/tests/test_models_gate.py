@@ -99,6 +99,35 @@ def test_seeded_discipline_activation():
             assert not gap, "%s 已激活不应残留缺口说明" % code
 
 
+def test_seed_updates_existing_discipline_rows():
+    """存量库的学科行必须被种子对齐。
+
+    种子只插入不存在的行的话，规格改了存量库就够不到 —— 工具表
+    上已经踩过一次，学科表不能再踩一遍。这里直接验「跑一次种子，
+    存量行的状态与缺口说明会跟着走」。
+    """
+    from packages.db.models import Discipline
+    from packages.db.seed import DISCIPLINES, seed
+    from packages.db.session import session_scope
+
+    with session_scope() as session:
+        row = session.get(Discipline, "DS-07")
+        assert row is not None, "学科行未播种"
+        # 故意写旧状态，再跑种子，看它是否被纠正回来。
+        row.status = "pending"
+        row.gap_reason = "求解器未锁定"
+        session.flush()
+
+        seed(session)
+
+        session.expire_all()
+        fixed = session.get(Discipline, "DS-07")
+        expected = [d for d in DISCIPLINES if d[0] == "DS-07"][0]
+        assert fixed.status == expected[4]
+        assert fixed.gap_reason == expected[5]
+        assert fixed.primary_tools == list(expected[6])
+
+
 def test_tool_registry_two_layers():
     """工具登记册两层：7 平台基础设施 + 10 学科研究工具。"""
     from packages.db.seed import DISCIPLINE_TOOLS, PLATFORM_TOOLS

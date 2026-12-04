@@ -312,11 +312,22 @@ def seed(session: Session) -> None:
                 parent_department_id=parent, manager_agent_id=None, created_at=NOW))
 
     for code, name, inst, order, status, gap, tools in DISCIPLINES:
-        if session.get(Discipline, code) is None:
+        row = session.get(Discipline, code)
+        if row is None:
             session.add(Discipline(
                 discipline_code=code, name=name, institute=inst,
                 research_delta="", access_order=order, status=status,
                 gap_reason=gap, primary_tools=tools, created_at=NOW))
+        else:
+            # 存量库对齐：学科的接入状态与缺口说明必须跟着工具包的
+            # 补齐情况走，否则页面显示「未接入」而工具实际可用 ——
+            # 同一套坑，tool 表上已经踩过一次。
+            row.status = status
+            row.gap_reason = gap
+            # JSON 列按值比较，必须赋新对象才会被标记为已修改。
+            row.primary_tools = list(tools)
+            row.institute = inst
+            row.access_order = order
 
     for aid, name, atype, dept, role, mp in AGENTS:
         if session.get(Agent, aid) is None:
