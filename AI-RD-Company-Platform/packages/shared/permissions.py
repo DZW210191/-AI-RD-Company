@@ -70,8 +70,16 @@ class Principal:
 def resolve_principal(session: Session, actor_id: str) -> Principal:
     """解析 actor_id 为授权上下文。
 
-    actor_id 必须是带类型前缀的合法命名空间标识；无对应主体记录时，
-    保留类型前缀的基础权限（如 service 与 auditor），但不具备项目可见性。
+    actor_id 必须是带类型前缀的合法命名空间标识。
+
+    **未知主体一律不授予个人权限**。`user` 与 `agent` 类型的主体必须
+    在 agent 表里��在记录 —— 否则 `user:任何人` 都能拿到 CEO 权限。
+    之前 `user:ghost` 拿到了 CEO 权限，答复澄清时把 `user:ghost` 写进
+    `clarification.answered_by`（外键指向 agent 表），触发
+    `FOREIGN KEY constraint failed` —— 一次越权请求变成 500。
+
+    service 与 auditor 是服务身份，没有 agent 记录是正常的，保留类型
+    基础权限但不具备项目可见性。
     """
     try:
         actor_type, subject_id = parse_actor_id(actor_id)
@@ -83,28 +91,65 @@ def resolve_principal(session: Session, actor_id: str) -> Principal:
     role = None
     project_ids: list[str] = []
 
+    # 身份前缀不是身份证明。「service:任意串」只说明这个标识声称是服务身份，
+    # 不证明它是谁。名册是唯一的真相：不在册的服务身份不能领作业、
+    # 不能提交运行记录 —— 那等于任何人都能伪造工具执行结果。
+    agent = session.get(Agent, actor_id)
+
+    if agent is None:
+        # 未知主体：全部基础权限收回。身份前缀只说明「这个标识声称
+        # 是什么类型」，不证明它是谁。
+        perms -= {PERM_CEO, PERM_MEMBER, PERM_PM, PERM_REVIEW,
+                  PERM_SIGN, PERM_QS, PERM_SERVICE, PERM_AUDIT}
+        return Principal(actor_id=actor_id, actor_type=actor_type,
+                         subject_id=subject_id, agent=None, role=None,
+                         perms=perms, project_ids=[])
+
+    role = session.get(Role, agent.role_id) if agent.role_id else None
+    if role is not None:
+        if role.can_review:
+            perms.add(PERM_REVIEW)
+        if role.can_signoff:
+            perms.add(PERM_SIGN)
+        if role.role_id == "role_pm":
+            perms.add(PERM_PM)
+        if role.role_id == "role_ceo":
+            perms.add(PERM_CEO)
+    if agent.department_id == "dept_qa":
+        perms.add(PERM_QS)
     if actor_type in ("agent", "user"):
-        agent = session.get(Agent, actor_id)
-        if agent is not None:
-            role = session.get(Role, agent.role_id) if agent.role_id else None
-            if role is not None:
-                if role.can_review:
-                    perms.add(PERM_REVIEW)
-                if role.can_signoff:
-                    perms.add(PERM_SIGN)
-                if role.role_id == "role_pm":
-                    perms.add(PERM_PM)
-                if role.role_id == "role_ceo":
-                    perms.add(PERM_CEO)
-            if agent.department_id == "dept_qa":
-                perms.add(PERM_QS)
-            memberships = session.execute(
-                select(Membership).where(Membership.agent_id == actor_id)
-            ).scalars()
-            project_ids = sorted({m.project_id for m in memberships})
+        memberships = session.execute(
+            select(Membership).where(Membership.agent_id == actor_id)
+        ).scalars()
+        project_ids = sorted({m.project_id for m in memberships})
 
     return Principal(actor_id=actor_id, actor_type=actor_type, subject_id=subject_id,
                      agent=agent, role=role, perms=perms, project_ids=project_ids)
+
+
+def require_known_agent(session: Session, agent_id: str | None,
+                        field: str = "agent_id") -> str | None:
+    """写入指向 agent 表的外键列前，校验主体在册。
+
+    `task.owner_agent_id`、`release.created_by`、`clarification.answered_by`
+    等列都外键指向 agent 表。写入一个不在册的标识，落库时就是
+    `FOREIGN KEY constraint failed` —— 一次普通的写请求变成 500，
+    而不是一句「这个主体不存在」。
+
+    **身份前缀不是身份证明。** `user:ghost` 带 `user:` 前缀，前缀只说明
+    「这个标识声称是什么类型」，不证明它是谁。名册是唯一的真相。
+
+    空值放行：这些列多数可空，空就是「暂不指派」。
+    """
+    if agent_id is None or agent_id == "":
+        return agent_id
+    from packages.db.models import Agent as _Agent
+
+    if session.get(_Agent, agent_id) is None:
+        raise ApiError("PERMISSION_DENIED",
+                       "主体不在名册: " + agent_id,
+                       {"field": field, "agent_id": agent_id})
+    return agent_id
 
 
 def check_data_level(required_level: str, allowed_levels: list[str] | tuple[str, ...]) -> None:

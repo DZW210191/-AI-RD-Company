@@ -13,7 +13,15 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from packages.db.models import Artifact, ArtifactVersion, Evidence, Job, JobLease, Run
+from packages.db.models import (
+    Artifact,
+    ArtifactVersion,
+    Evidence,
+    Job,
+    JobLease,
+    Run,
+    ToolVersion,
+)
 from packages.shared.core import iso, new_id, now
 from packages.shared.errors import ApiError
 from packages.shared.events import append_event, resolve_event_project
@@ -43,6 +51,7 @@ class RunSubmitResult:
     evidence_ids: list[str]
     artifact_version_ids: list[str]
     received_at: datetime.datetime
+    tool_cost: float = 0.0
 
 
 def get_job(session: Session, job_id: str) -> Job:
@@ -67,6 +76,38 @@ def active_lease(session: Session, job_id: str) -> JobLease | None:
     return lease
 
 
+def _resolve_job_tool_version(session: Session,
+                             job: Job) -> tuple[ToolVersion, str]:
+    """解出作业所用工具的登记版本。
+
+    返回 (绑定版本记录, 声明版本号)。作业声明了版本时以声明为准，
+    声明版本未登记时绑定该工具最近的登记版本 —— 运行记录必须指向
+    一条真实登记（run.tool_version_id 是非空外键）。版本是否可用由
+    提交阶段判定：提交时报 TOOL_VERSION_STALE，不在领取阶段拦下。
+    """
+    tool_id = job.required_tool_id
+    if not tool_id:
+        raise ApiError("TOOL_VERSION_STALE", "作业未登记所需工具: " + job.job_id,
+                       {"job_id": job.job_id})
+    version = job.required_tool_version
+    if version:
+        tv = session.execute(
+            select(ToolVersion)
+            .where(ToolVersion.tool_id == tool_id,
+                   ToolVersion.version == version)
+        ).scalar_one_or_none()
+        if tv is not None:
+            return tv, version
+    tv = session.execute(
+        select(ToolVersion).where(ToolVersion.tool_id == tool_id)
+        .order_by(ToolVersion.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+    if tv is None:
+        raise ApiError("TOOL_VERSION_STALE", "工具无登记版本: " + tool_id,
+                       {"job_id": job.job_id, "tool_id": tool_id})
+    return tv, (version or tv.version)
+
+
 def lease_job(session: Session, job_id: str, worker_id: str,
               lease_seconds: int | None = None) -> LeaseGrant:
     """领取作业。attempt 与租约代次同时递增。"""
@@ -82,6 +123,10 @@ def lease_job(session: Session, job_id: str, worker_id: str,
     if _as_utc(job.not_before) > now():
         raise ApiError("CONFLICT", "作业尚未到可执行时间",
                        {"job_id": job_id, "not_before": iso(job.not_before)})
+
+    # 工具版本必须可解。运行记录以登记版本为准（run.tool_version_id 是
+    # 非空外键），版本缺失时不能建立运行记录 —— 否则领取阶段写入坏外键。
+    tv, declared_version = _resolve_job_tool_version(session, job)
 
     seconds = _clamp_lease_seconds(lease_seconds)
 
@@ -115,7 +160,7 @@ def lease_job(session: Session, job_id: str, worker_id: str,
     session.add(lease)
     session.flush()
 
-    from packages.db.models import Task, ToolVersion
+    from packages.db.models import Task
 
     t = session.get(Task, job.task_id)
     if t is not None:
@@ -124,7 +169,7 @@ def lease_job(session: Session, job_id: str, worker_id: str,
             "key": t.key,
             "title": t.title,
             "tool_id": job.required_tool_id,
-            "tool_version": job.required_tool_version,
+            "tool_version": declared_version,
             "input_refs": t.inputs or [],
             "output_scope": (t.outputs or []),
             "required_capabilities": t.required_capabilities or [],
@@ -132,29 +177,21 @@ def lease_job(session: Session, job_id: str, worker_id: str,
         }
     else:
         payload = {"task_id": job.task_id, "tool_id": job.required_tool_id,
-                   "tool_version": job.required_tool_version,
+                   "tool_version": declared_version,
                    "input_refs": [], "output_scope": []}
 
     # 运行记录在领取时建立，run.started 携带真实 run_id。
-    tv = None
-    if job.required_tool_id and job.required_tool_version:
-        tv = session.execute(
-            select(ToolVersion)
-            .where(ToolVersion.tool_id == job.required_tool_id,
-                   ToolVersion.version == job.required_tool_version)
-        ).scalar_one_or_none()
-
     run = Run(
         run_id=new_id("run_"),
         task_id=job.task_id,
         job_id=job_id,
         attempt=job.attempt,
         tool_id=job.required_tool_id or "",
-        tool_version=job.required_tool_version or "",
-        tool_version_id=tv.tool_version_id if tv is not None else "",
-        runtime_digest=tv.image_digest if tv is not None else "",
-        rng_algorithm=tv.rng_algorithm if tv is not None else "",
-        seed=tv.default_seed if tv is not None else None,
+        tool_version=declared_version,
+        tool_version_id=tv.tool_version_id,
+        runtime_digest=tv.image_digest,
+        rng_algorithm=tv.rng_algorithm,
+        seed=tv.default_seed,
         input_digests=[],
         exit_code=None,
         failure_reason=None,
@@ -177,6 +214,12 @@ def lease_job(session: Session, job_id: str, worker_id: str,
                           "attempt": job.attempt,
                           "tool_version": job.required_tool_version or "",
                           "runtime_digest": run.runtime_digest})
+
+    # 执行开始即推进任务到 running。自主推进是幂等的，任务不在 queued
+    # 态（例如尚未落位的历史任务）时不动手。
+    from packages.shared.autonomy import advance_to_running
+
+    advance_to_running(session, job.task_id, actor_id="service:" + worker_id)
 
     return LeaseGrant(job_id=job_id, lease_token=token, lease_generation=generation,
                       attempt=job.attempt, expires_at=lease.expires_at,
@@ -383,6 +426,15 @@ def submit_run(session: Session, *, job_id: str, lease_token: str,
 
     status = "completed" if exit_code == 0 else "failed"
 
+    # 复核任务（review_only）的成败看有没有测到东西，不看工具退出码 ——
+    # 退出码反映的是产出方的产物在复算环境下的表现，那是比对的对象，
+    # 不是复算任务自身的成败。工具判据不通过但测到了数，复算就算做成了。
+    is_review_task = bool(task.review_only)
+    has_results = bool(validation_results)
+    job_status = status
+    if is_review_task and has_results:
+        job_status = "completed"
+
     # 定位领取时建立的运行记录。同一次 attempt 只允许提交一次。
     run = session.execute(
         select(Run).where(Run.job_id == job_id, Run.attempt == job.attempt)
@@ -418,8 +470,16 @@ def submit_run(session: Session, *, job_id: str, lease_token: str,
     evidence_ids = _register_evidence(session, run, task, output_refs,
                                      artifact_version_ids)
 
+    # 工具成本入账：按占用资源 × 持续时间折算成抽象额度，累加进项目预算。
+    # 失败运行同样计费 —— 返工占用的 CPU 与内存是真花掉的。
+    from packages.shared.costing import charge_tool_run
+
+    tool_cost = charge_tool_run(session, project_id=task.project_id,
+                                 tool_id=run.tool_id,
+                                 duration_ms=run.duration_ms)
+
     lease.released = True
-    if status == "completed":
+    if job_status == "completed":
         job.state = "succeeded"
     else:
         job.state = "failed"
@@ -428,23 +488,38 @@ def submit_run(session: Session, *, job_id: str, lease_token: str,
     job.updated_at = now()
     session.flush()
 
-    if status == "completed":
+    if job_status == "completed":
         append_event(session, project_id=task.project_id, type="run.completed",
                      actor_id="service:" + (lease.worker_id or "unknown"),
                      payload={"run_id": run.run_id, "exit_code": exit_code,
                               "duration_ms": run.duration_ms,
+                              "tool_cost": tool_cost,
                               "output_ids": artifact_version_ids})
     else:
         append_event(session, project_id=task.project_id, type="run.failed",
                      actor_id="service:" + (lease.worker_id or "unknown"),
                      payload={"run_id": run.run_id, "exit_code": exit_code,
                               "failure_reason": failure_reason or "nonzero_exit",
-                              "retryable": bool(retryable), "attempt": job.attempt})
+                              "retryable": bool(retryable), "attempt": job.attempt,
+                              "duration_ms": run.duration_ms,
+                              "tool_cost": tool_cost})
 
-    return RunSubmitResult(run_id=run.run_id, status=status,
+    # 运行结束即推进任务：成功待复核，失败返工。这是自主闭环的关键一环
+    # —— 没有人手工点，任务就不会自己往前走。
+    from packages.shared.autonomy import advance_on_submit
+
+    # 复核任务的成败看有没有测到东西，不看工具退出码 —— 退出码反映的
+    # 是产出方的产物在复算环境下的表现，那是比对的对象。
+    advance_on_submit(session, task.task_id, job_status,
+                      reason=("执行失败: " + (failure_reason or "nonzero_exit")),
+                      actor_id="service:" + (lease.worker_id or "unknown"),
+                      has_results=has_results)
+
+    return RunSubmitResult(run_id=run.run_id, status=job_status,
                             evidence_ids=evidence_ids,
                             artifact_version_ids=artifact_version_ids,
-                            received_at=now())
+                            received_at=now(),
+                            tool_cost=tool_cost)
 
 
 def _register_artifacts(session: Session, run: Run, task, output_refs: list[dict]) -> list[str]:

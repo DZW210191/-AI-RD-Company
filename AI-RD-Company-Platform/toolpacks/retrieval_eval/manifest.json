@@ -1,0 +1,26 @@
+{
+  "tool_id": "tool_retrieval_eval",
+  "version": "1.0.0",
+  "entry": "toolpacks.retrieval_eval.main",
+  "cli": "toolpacks/retrieval_eval/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "metrics.csv",
+    "failure_samples.json",
+    "citation_check.csv",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "metrics.csv", "type": "csv", "title": "检索指标表", "media_type": "text/csv", "role": "output"},
+    {"file": "failure_samples.json", "type": "json", "title": "失败样本分析", "media_type": "application/json", "role": "output"},
+    {"file": "citation_check.csv", "type": "csv", "title": "引用核验逐条结果", "media_type": "text/csv", "role": "evidence"},
+    {"file": "config.json", "type": "json", "title": "评估参数与结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

@@ -251,6 +251,47 @@ def test_bundle_download_url_yields_the_zip(client, session):
     assert hashlib.sha256(resp.content).hexdigest() == body["zip_sha256"]
 
 
+def test_unresolved_clarifications_reach_the_bundle_as_known_issues(client, session):
+    """需求冻结时未澄清的缺口，必须出现在交付包的「遗留限制」里。
+
+    CEO 只在签收前看得到交付包 —— 缺口若止步于需求版本内部，
+    CEO 签的是一个他不知道自己没答过的问题的包。
+    """
+    pid = make_project(client)
+    rv = make_requirement(client, pid)
+    rv_id = rv["requirement_version_id"]
+
+    from packages.db.models import RequirementVersion
+
+    row = session.get(RequirementVersion, rv_id)
+    assumptions = dict(row.assumptions or {})
+    assumptions["intake"] = {
+        "direction_id": "d_probe",
+        "instruction_digest": "sha256:probe",
+        "assumptions": [],
+        "at": "2026-01-01T00:00:00+00:00",
+        "unresolved_clarifications": [
+            {"dimension": "scope", "question": "步长怎么定？", "blocking": True},
+            {"dimension": "deliverable", "question": "CSV 需要哪些列？",
+             "blocking": False},
+        ],
+    }
+    row.assumptions = assumptions
+    session.commit()
+
+    av_id = _seed_artifact(session, pid, rv_id)
+    body = _make_release(client, session, pid, rv_id, av_id)
+
+    bundle = client.get("/api/v1/releases/%s/bundle" % body["release_id"],
+                        headers=as_(PM)).json()
+    issues = bundle["manifest"]["known_issues"]
+    assert len(issues) == 2, issues
+    joined = " ".join(issues)
+    assert "步长怎么定？" in joined
+    assert "阻塞项" in joined
+    assert "CSV 需要哪些列？" in joined
+
+
 # ---------- 契约字段对账 ----------
 
 def test_release_endpoints_match_contract_fields(client, session):

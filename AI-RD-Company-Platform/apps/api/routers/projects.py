@@ -7,14 +7,15 @@ import datetime
 import json
 from typing import Any
 
-from fastapi import Depends, Header, Query, Request
+from fastapi import Depends, Header, Query
 
 from ._contract import contract_router
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from packages.db.models import (
+    AcceptanceCriterion,
     Clarification,
     Discipline,
     Direction,
@@ -44,7 +45,11 @@ from packages.shared.projects import (
     create_project,
     get_project,
     list_projects,
-    submit_direction,
+)
+from packages.shared.intake import (
+    answer_clarification,
+    load_instruction,
+    submit_instruction,
 )
 
 from ._deps import (
@@ -121,11 +126,16 @@ def get_project_detail(project_id: str, session: Session = Depends(get_db),
     p = _project_or_404(session, project_id)
     principal.require_project(project_id)
     settings = session.get(ProjectSettings, project_id)
+    # 项目级健康指标（成功率等）。项目级口径，不是对人的评价 ——
+    # 人员维度的成功率只留在派发打分里，不对外展示。
+    from packages.shared.observability import project_metrics
+
     return {
         "project_id": p.project_id, "name": p.name, "domain": p.domain,
         "status": p.status, "target_os": p.target_os,
         "budget": {"amount": p.budget_amount, "used": p.budget_used},
         "deadline": iso(p.deadline), "revision": p.revision,
+        "metrics": project_metrics(session, project_id),
         "settings": {
             "max_concurrency": settings.max_concurrency if settings else None,
             "max_run_seconds": settings.max_run_seconds if settings else None,
@@ -203,7 +213,7 @@ def post_directions(project_id: str, payload: dict[str, Any],
     delivery_format = payload.get("delivery_format") or []
     if not delivery_format:
         raise ApiError("VALIDATION_FAILED", "delivery_format 不得为空")
-    d = submit_direction(
+    d = submit_instruction(
         session, project_id=project_id, instruction=instruction,
         actor_id=principal.actor_id,
         target_os=payload.get("target_os") or "",
@@ -211,9 +221,6 @@ def post_directions(project_id: str, payload: dict[str, Any],
         budget=payload.get("budget") or {},
         deadline=_parse_dt(payload.get("deadline")),
         attachments=payload.get("attachments") or [])
-    record_audit(session, project_id=project_id, actor_id=principal.actor_id,
-                 action="direction.submit", subject_type="direction",
-                 subject_id=d.direction_id, detail={"digest": d.instruction_digest})
     pending = session.execute(
         select(func.count()).select_from(Clarification)
         .where(Clarification.direction_id == d.direction_id,
@@ -261,9 +268,18 @@ def get_direction(direction_id: str, session: Session = Depends(get_db),
     tasks = list(session.execute(
         select(Task).where(Task.project_id == d.project_id)
     ).scalars())
+    criteria = []
+    if rv is not None:
+        criteria = list(session.execute(
+            select(AcceptanceCriterion)
+            .where(AcceptanceCriterion.requirement_version_id
+                   == rv.requirement_version_id)
+            .order_by(AcceptanceCriterion.criterion_no)
+        ).scalars())
     return {
         "direction_id": d.direction_id,
-        "instruction": d.instruction_ref,
+        "status": d.status,
+        "instruction": load_instruction(session, d),
         "attachments": list(d.attachment_ids or []),
         "intent_summary": {"text": rv.intent_summary} if rv else {},
         "confidence_by_dimension": rv.confidence_by_dimension if rv else {},
@@ -271,7 +287,11 @@ def get_direction(direction_id: str, session: Session = Depends(get_db),
         "clarifications": [_clarification_item(c) for c in clarifications],
         "requirement_version_id": rv.requirement_version_id if rv else None,
         "deliverables": list(rv.deliverables or []) if rv else [],
-        "acceptance_criteria": [],
+        "acceptance_criteria": [
+            {"criterion_id": c.criterion_id, "key": c.description,
+             "description": c.description, "expected": c.expected,
+             "procedure": c.procedure, "mandatory": c.mandatory,
+             "status": c.status} for c in criteria],
         "tasks": [{"task_id": t.task_id, "key": t.key, "status": t.status}
                   for t in tasks],
     }
@@ -312,20 +332,12 @@ def post_clarification_answer(direction_id: str, question_id: str,
     answer = (payload.get("answer") or "").strip()
     if not answer:
         raise ApiError("VALIDATION_FAILED", "answer 不得为空")
-    c.answer = answer
-    c.answered_by = principal.actor_id
-    c.answered_at = now()
-    session.flush()
-    pending = session.execute(
-        select(func.count()).select_from(Clarification)
-        .where(Clarification.direction_id == direction_id,
-               Clarification.answer.is_(None))
-    ).scalar() or 0
-    record_audit(session, project_id=d.project_id, actor_id=principal.actor_id,
-                 action="clarification.answer", subject_type="clarification",
-                 subject_id=question_id, detail={"direction_id": direction_id})
+    result = answer_clarification(session, direction_id, question_id, answer,
+                                  actor_id=principal.actor_id)
     return {"question_id": question_id, "answered_at": iso(c.answered_at),
-            "pending_count": int(pending), "requirement_version_id": None}
+            "pending_count": int(result["pending_count"]),
+            "direction_status": result["direction_status"],
+            "requirement_version_id": None}
 
 
 # ---------- 快照 ----------
@@ -356,8 +368,96 @@ def get_snapshot(project_id: str, include: str | None = None,
 
 
 # ---------- 事件流 ----------
+
+#: 事件流无新事件时的轮询间隔（秒）。
+SSE_POLL_SECONDS = 1.0
+#: 心跳间隔（秒）。中间层与浏览器的空闲连接超时通常在 30~60s，15s 心跳足够保活。
+SSE_KEEPALIVE_SECONDS = 15.0
+#: 单条订阅的最长存活时间（秒）。到期后服务端主动收流，客户端按 since_seq 重连，
+#: 语义与断线重连一致。这样长连接不会无限期占用服务端资源，也给中间层留出轮转窗口。
+SSE_MAX_DURATION_SECONDS = 1800.0
+
+
+def _event_frame(ev: dict[str, Any]) -> str:
+    """把事件信封序列化成 SSE 具名帧。
+
+    帧格式固定为 `id: <seq>\\nevent: <type>\\ndata: <信封>`。
+    浏览器 EventSource 只把无类型帧交给 onmessage，具名帧必须按类型注册监听，
+    因此 event 段不可省。
+    """
+    payload = json.dumps(ev, ensure_ascii=False)
+    return "id: %d\nevent: %s\ndata: %s\n\n" % (ev["seq"], ev["type"], payload)
+
+
+def _events_factory(session: Session) -> sessionmaker:
+    """从请求级会话推出独立会话工厂。
+
+    长连接不能长期持有请求级 Session：get_db 的事务边界在响应结束时收束，
+    而 SSE 的响应要等流结束才返回。每轮轮询改为自开自合的短会话，
+    读出的信封已脱离会话，可安全跨轮次使用。
+
+    工厂绑定到请求级会话同一个引擎 —— 测试与验收脚本用依赖覆盖把应用
+    指向各自的库，这里跟着走，不依赖全局的 get_session_factory。
+    """
+    return sessionmaker(bind=session.get_bind(), expire_on_commit=False,
+                        future=True)
+
+
+def _read_events_once(factory: sessionmaker, project_id: str, cursor: int,
+                      type_list: list[str] | None) -> list[dict[str, Any]]:
+    """读一批事件后立即关闭会话。"""
+    with factory() as s:
+        rows = read_events(s, project_id, after_seq=cursor, limit=200,
+                           types=type_list)
+        return [
+            {"event_id": ev.event_id, "seq": ev.seq, "type": ev.type,
+             "actor_id": ev.actor_id, "payload": ev.payload,
+             "created_at": iso(ev.created_at)}
+            for ev in rows
+        ]
+
+
+async def _event_stream(factory: sessionmaker, project_id: str, cursor: int,
+                        type_list: list[str] | None, *,
+                        max_duration_seconds: float | None = None):
+    """事件流的生成器：回放存量事件后保持打开，新事件出现即推送。
+
+    一次性返回的流会让 EventSource 立刻收到 EOF 并进入重连循环，
+    表现为顶栏长期「连接异常」、事件流抽屉收不到实时事件。
+
+    客户端断开由 StreamingResponse 的任务组处理：断开时整个流被取消，
+    生成器随之退出，因此这里不自行探测断开。
+
+    三个时间参数在调用时读取模块常量，测试可据此把流压缩到毫秒级。
+    """
+    poll_seconds = SSE_POLL_SECONDS
+    keepalive_seconds = SSE_KEEPALIVE_SECONDS
+    if max_duration_seconds is None:
+        max_duration_seconds = SSE_MAX_DURATION_SECONDS
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max_duration_seconds
+    last_beat = loop.time()
+    while True:
+        rows = await asyncio.to_thread(
+            _read_events_once, factory, project_id, cursor, type_list)
+        for ev in rows:
+            cursor = ev["seq"]
+            yield _event_frame(ev)
+        now = loop.time()
+        if rows:
+            last_beat = now
+        elif now - last_beat >= keepalive_seconds:
+            last_beat = now
+            yield ": keepalive\n\n"
+        if now >= deadline:
+            return
+        if not rows:
+            await asyncio.sleep(min(poll_seconds,
+                                    max(0.0, deadline - loop.time())))
+
+
 @router.get("/projects/{project_id}/events")
-async def get_events(project_id: str, request: Request,
+async def get_events(project_id: str,
                       last_event_id: str | None = Header(default=None,
                                                         alias="Last-Event-ID"),
                       types: str | None = None, since_seq: int = 0,
@@ -373,28 +473,15 @@ async def get_events(project_id: str, request: Request,
             pass
     type_list = [t.strip() for t in (types or "").split(",") if t.strip()] or None
 
-    def _gen():
-        cursor = start
-        for _ in range(100):
-            rows = read_events(session, project_id, after_seq=cursor, limit=200,
-                               types=type_list)
-            if not rows:
-                break
-            for ev in rows:
-                cursor = ev.seq
-                payload = json.dumps({"event_id": ev.event_id, "seq": ev.seq,
-                                      "type": ev.type, "actor_id": ev.actor_id,
-                                      "payload": ev.payload,
-                                      "created_at": iso(ev.created_at)},
-                                     ensure_ascii=False)
-                yield "id: %d\nevent: %s\ndata: %s\n\n" % (ev.seq, ev.type, payload)
-            if len(rows) < 200:
-                break
-            yield ": keepalive\n\n"
+    # 鉴权查询开的事务在此收束。流会存活很久，事务不收束就会一直占着
+    # 连接：SQLite 下会阻塞写入端提交，PostgreSQL 下白占一个连接。
+    session.commit()
 
-    return StreamingResponse(_gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache",
-                                      "X-Accel-Buffering": "no"})
+    factory = _events_factory(session)
+    return StreamingResponse(
+        _event_stream(factory, project_id, start, type_list),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/projects/{project_id}/timeline")

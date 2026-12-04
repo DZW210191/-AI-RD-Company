@@ -54,11 +54,18 @@ export interface Floor {
   height_tiles: number;
   rooms: Room[];
   anchors: Anchor[];
+  /**
+   * 逐格瓦片网格。每行一个字符串，字符按 `tile_ids` 的下标编码
+   * （'a' 对应第 0 种瓦片）。缺省表示该楼层没有瓦片地图。
+   */
+  tilemap?: string[];
 }
 
 export interface SceneLayout {
   schema_version: number;
   scene_version: string;
+  /** 瓦片标识表，下标即网格字符编码。 */
+  tile_ids?: string[];
   floors: Floor[];
 }
 
@@ -83,10 +90,14 @@ export interface AgentProjection {
   state: import("./palette").AgentState;
   /** 所在房间；不在任何房间时为空。 */
   room_id: string;
+  /** 所在房间的显示名；不在任何房间时为空。 */
+  room_name: string;
   /** 占用锚点；空闲时为空。 */
   anchor_id: string;
   /** 并行任务数。 */
   parallel_count: number;
+  /** 所属部门名。 */
+  department: string;
   /** 主要任务标题。 */
   primary_task: string;
   /** 任务标识 —— 详情面板据此追溯到原始任务。 */

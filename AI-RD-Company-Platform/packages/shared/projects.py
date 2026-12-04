@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 from typing import Any
 
 from sqlalchemy import select
@@ -25,6 +26,7 @@ from packages.db.models import (
 from packages.shared.core import new_id, now
 from packages.shared.errors import ApiError
 from packages.shared.events import append_event
+from packages.shared.permissions import require_known_agent
 from packages.shared.state_machine import (
     PROJECT_TRANSITIONS,
     TASK_TRANSITIONS,
@@ -41,11 +43,20 @@ ORG_ID = "org_1"
 # 该项目不参与业务列表展示，也不作为交付对象。
 PLATFORM_PROJECT_ID = "p_platform"
 
-# 项目默认成员：项目经理、通信工程师、独立复核人。
+# 项目默认成员：项目经理、通信工程师、独立复核人，以及已激活学科的
+# 执行工程师。
+#
+# 后三位的必要性：派发层的硬过滤会检查「任务所在项目的成员里有没有
+# 人能做这件事」，跨项目的人一律排除。DS-02（定点前端）、DS-04（检索
+# 评测）、DS-05（消融）激活后，这三个学科的工具在不在项目成员里直接
+# 决定任务派不派得出去 —— 不加就是「工具已接入但永远派不了」。
 DEFAULT_MEMBERS = [
     ("agent:pm", "role_pm"),
     ("agent:comm", "role_comm"),
     ("agent:reviewer", "role_reviewer"),
+    ("agent:chip_sde", "role_hardware"),
+    ("agent:ai_ml", "role_ai"),
+    ("agent:ai_eval", "role_ai"),
 ]
 
 
@@ -55,6 +66,8 @@ def create_project(session: Session, *, name: str, domain: str, target_os: str,
                    deadline: datetime.datetime | None = None,
                    acceptance: list[dict] | None = None) -> Project:
     amount = float(budget.get("amount", 0) or 0)
+    # project.created_by 外键指向 agent 表：发起人不在册就是 FK 违约。
+    require_known_agent(session, created_by, field="created_by")
     project = Project(
         project_id=new_id("p_"),
         name=name,
@@ -168,7 +181,10 @@ def submit_direction(session: Session, *, project_id: str, instruction: str,
         instruction_ref="memory/direction/" + new_id(""),
         attachment_ids=attachments or [],
         target_os=target_os,
-        delivery_format=delivery_format,
+        # delivery_format 是 text 列。列表直接塞进去在 SQLite 上会报
+        # 「type 'list' is not supported」—— 提交指令这条路此前根本走不通。
+        delivery_format=json.dumps(list(delivery_format or []),
+                                   ensure_ascii=False),
         budget=float(budget.get("amount", 0) or 0),
         deadline=deadline,
         status="submitted",
@@ -179,13 +195,75 @@ def submit_direction(session: Session, *, project_id: str, instruction: str,
     return d
 
 
+def delivery_formats(direction: Direction) -> list[str]:
+    """读回交付格式。列里存的是 JSON 文本。"""
+    raw = direction.delivery_format or ""
+    if isinstance(raw, list):
+        return [str(x) for x in raw]
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return [str(x) for x in parsed] if isinstance(parsed, list) else []
+
+
 # ---------- 需求版本 ----------
+def _check_tolerances(acceptance_criteria: list[dict]) -> list[dict]:
+    """校验验收标准的容差并补齐登记项引用。
+
+    返回补齐过 tolerance_ref 的验收标准副本（原字典不动）。
+
+    - 验收标准里出现了未登记的容差数字 → 拒绝冻结。
+    - 没有显式引用登记项的 → 记为默认登记项，不留空。
+
+    「没有登记项引用的验收项」不能放过：复核阶段按登记值判定，
+    没有引用就没有可判定的容差，08 文档对这类项一律视为未通过。
+    """
+    from packages.shared.tolerance import (
+        DEFAULT_TOLERANCE_REF,
+        check_criteria,
+        registry_payload,
+    )
+
+    criteria = [dict(c) for c in acceptance_criteria if isinstance(c, dict)]
+    findings = check_criteria(criteria)
+    if findings:
+        raise ApiError("VALIDATION_FAILED",
+                       "验收标准中的容差数值不在登记表内",
+                       {"findings": findings})
+    for c in criteria:
+        ref = str(c.get("tolerance_ref") or "").strip()
+        c["tolerance_ref"] = ref if ref else DEFAULT_TOLERANCE_REF
+    return criteria
+
+
+def _constraints_with_registry(constraints: Any) -> dict[str, Any]:
+    """把容差登记表并进需求版本的 constraints。
+
+    容差随需求版本冻结 —— 复核阶段按这里登记的值判定，
+    而不是按复核人当时的想法。
+    """
+    from packages.shared.tolerance import registry_payload
+
+    out = dict(constraints) if isinstance(constraints, dict) else {}
+    out["tolerance_registry"] = registry_payload()
+    return out
+
+
 def freeze_requirement(session: Session, *, project_id: str, actor_id: str,
                        deliverables: list[dict], constraints: dict | None = None,
                        acceptance_criteria: list[dict],
                        base_version: str | None = None,
                        intent_summary: str = "") -> RequirementVersion:
     get_project(session, project_id)
+
+    # 容差必须落在登记表内，且验收项须带登记项引用。
+    #
+    # 08 文档第三章：「容差值在立项时登记，随需求版本冻结。复核人按登记值
+    # 判定，未登记的项一律视为未通过。」容差校验放在这里（两条冻结路径
+    # 的共同入口），而不是只在需求理解路径里 —— 否则 PM 直接冻结一条
+    # 未登记容差的验收标准就能把它带进交付链，而复核阶段无从判定。
+    criteria = _check_tolerances(acceptance_criteria)
 
     if base_version:
         base = session.get(RequirementVersion, base_version)
@@ -211,7 +289,7 @@ def freeze_requirement(session: Session, *, project_id: str, actor_id: str,
         base_version_id=base_version,
         intent_summary=intent_summary or "需求版本 %d" % version_no,
         deliverables=deliverables,
-        constraints=constraints or {},
+        constraints=_constraints_with_registry(constraints),
         confidence_by_dimension={},
         assumptions={},
         status="frozen",
@@ -222,7 +300,7 @@ def freeze_requirement(session: Session, *, project_id: str, actor_id: str,
     session.flush()
 
     criterion_ids = []
-    for i, c in enumerate(acceptance_criteria, start=1):
+    for i, c in enumerate(criteria, start=1):
         crit = AcceptanceCriterion(
             criterion_id=new_id("ac_"),
             requirement_version_id=rv.requirement_version_id,
@@ -287,6 +365,10 @@ def create_task(session: Session, *, project_id: str, actor_id: str, key: str,
                        {"project_id": project_id})
 
     deps = list(depends_on or [])
+    # 指向 agent 表的外键列必须先校验主体在册：写一个不在册的标识，
+    # 落库时就是 FOREIGN KEY constraint failed —— 一次普通的写请求变 500。
+    require_known_agent(session, owner_id, field="owner_id")
+    require_known_agent(session, producer_agent_id, field="producer_agent_id")
     task_id = new_id("t_")
     _check_dependency_acyclic(session, project_id, deps, new_task_id=task_id)
 

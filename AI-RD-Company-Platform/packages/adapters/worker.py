@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from packages.db.models import Job
 from packages.shared.core import new_id
 from packages.shared.errors import ApiError
-from packages.shared.jobs import lease_job, submit_run
+from packages.shared.jobs import LeaseGrant, lease_job, submit_run
 
 from .tool_runtime import ToolOutcome, ToolRequest, execute_tool
 
@@ -57,8 +57,13 @@ class Worker:
 
     # ---------- 队列 ----------
 
-    def claim_next(self, session: Session) -> str | None:
-        """领取一个可执行的作业。无可领取作业返回 None。"""
+    def claim_next(self, session: Session) -> LeaseGrant | None:
+        """领取一个可执行的作业。无可领取作业返回 None。
+
+        返回租约凭据而非作业标识：领取已经把作业置为 leased 并建立了
+        运行记录，调用方须沿用这份凭据执行与提交。凭据一旦遗失，
+        作业只能等租约超时回收。
+        """
         jobs = session.execute(
             select(Job)
             .where(Job.state.in_(["pending", "failed"]))
@@ -68,18 +73,23 @@ class Worker:
             if job.required_tool_id is None:
                 continue
             try:
-                lease_job(session, job.job_id, self.worker_id,
-                          self.lease_seconds)
+                return lease_job(session, job.job_id, self.worker_id,
+                                 self.lease_seconds)
             except ApiError:
                 continue
-            return job.job_id
         return None
 
     # ---------- 单次执行 ----------
 
-    def run_job(self, session: Session, job_id: str) -> WorkerResult:
-        """领取并执行一个作业。返回执行结果。"""
-        grant = lease_job(session, job_id, self.worker_id, self.lease_seconds)
+    def run_job(self, session: Session, job_id: str,
+                grant: LeaseGrant | None = None) -> WorkerResult:
+        """执行一个作业并提交结果。
+
+        grant 为已持有的租约时沿用它；为 None 时自行领取。
+        """
+        if grant is None:
+            grant = lease_job(session, job_id, self.worker_id,
+                              self.lease_seconds)
         payload: dict[str, Any] = dict(grant.job_payload or {})
 
         tool_id = payload.get("tool_id") or ""
@@ -105,27 +115,30 @@ class Worker:
             # 准入类失败：工具未登记、复现绑定不全、参数非法、越权。
             # 这些失败不重试同一版本，直接交回调度层。
             duration_ms = int((time.monotonic() - started) * 1000)
-            return WorkerResult(job_id=job_id, status="failed",
-                                failure_reason=exc.code, retryable=False,
-                                error=exc.body.get("message") or str(exc.detail),
-                                duration_ms=duration_ms)
+            outcome = ToolOutcome(
+                exit_code=1, status="failed", failure_reason=exc.code,
+                retryable=False, duration_ms=duration_ms,
+                error_code=exc.code,
+                error_details=dict(exc.body or {}, detail=exc.detail))
         except Exception as exc:  # 执行器自身异常，不得吞掉
             duration_ms = int((time.monotonic() - started) * 1000)
-            return WorkerResult(job_id=job_id, status="failed",
-                                failure_reason="worker_error", retryable=False,
-                                error=str(exc), duration_ms=duration_ms)
+            outcome = ToolOutcome(
+                exit_code=1, status="failed", failure_reason="worker_error",
+                retryable=False, duration_ms=duration_ms,
+                error_code="worker_error", error_details={"detail": str(exc)})
 
         return self._submit(session, grant, outcome)
 
     def _submit(self, session: Session, grant, outcome: ToolOutcome) -> WorkerResult:
         """把执行结果提交为运行记录。"""
+        tool_version = (outcome.tool_version
+                        or grant.job_payload.get("tool_version") or "")
         try:
             result = submit_run(
                 session,
                 job_id=grant.job_id,
                 lease_token=grant.lease_token,
-                tool_version=outcome.tool_version
-                or grant.job_payload.get("tool_version") or "",
+                tool_version=tool_version,
                 input_digests=outcome.input_digests,
                 exit_code=outcome.exit_code,
                 output_refs=outcome.output_refs,
@@ -148,6 +161,14 @@ class Worker:
             evidence_ids=list(result.evidence_ids or []),
             duration_ms=outcome.duration_ms)
 
+    @staticmethod
+    def _registered_version(session: Session, grant) -> str:
+        """取作业所用工具的登记版本号。
+
+        作业载荷在领取时已带上解出的版本号，这里只作兜底。
+        """
+        return str(grant.job_payload.get("tool_version") or "")
+
     # ---------- 循环 ----------
 
     def run_loop(self, session: Session, max_jobs: int = 1,
@@ -156,10 +177,10 @@ class Worker:
         sleep_for = self.poll_interval if idle_sleep is None else idle_sleep
         results: list[WorkerResult] = []
         while len(results) < max_jobs:
-            job_id = self.claim_next(session)
-            if job_id is None:
+            grant = self.claim_next(session)
+            if grant is None:
                 break
-            results.append(self.run_job(session, job_id))
+            results.append(self.run_job(session, grant.job_id, grant=grant))
         return results
 
 

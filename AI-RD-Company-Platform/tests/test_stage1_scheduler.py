@@ -107,8 +107,23 @@ def test_hard_filter_applies_independence_only_for_review():
     task = DispatchTask(task_id="t_1", project_id="p_1", review_only=True,
                          producer_agent_id="agent:comm")
     passed, rejected = hard_filter(task, [_cand("agent:comm"),
-                                          _cand("agent:reviewer")])
+                                          _cand("agent:reviewer",
+                                                can_review=True)])
     assert [c.agent_id for c in passed] == ["agent:reviewer"]
+    assert len(rejected) == 1
+
+
+def test_hard_filter_rejects_review_candidate_without_review_authority():
+    """复核任务只派给有复核资格的岗位。
+
+    复核任务的执行人就是复核人 —— 岗位没有复核资格，他做出来的复算
+    签不了字，签不了字的复算等于没做。
+    """
+    task = DispatchTask(task_id="t_1", project_id="p_1", review_only=True,
+                         producer_agent_id="agent:comm")
+    passed, rejected = hard_filter(task, [_cand("agent:qa_test",
+                                                can_review=False)])
+    assert passed == []
     assert len(rejected) == 1
 
 

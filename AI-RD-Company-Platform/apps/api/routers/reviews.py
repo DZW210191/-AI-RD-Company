@@ -28,7 +28,7 @@ from packages.shared.audit import record_audit
 from packages.shared.core import iso, new_id, now
 from packages.shared.errors import ApiError
 from packages.shared.events import append_event
-from packages.shared.permissions import PERM_CEO, PERM_PM, Principal
+from packages.shared.permissions import PERM_CEO, PERM_PM, Principal, require_known_agent
 from packages.shared.state_machine import REVIEW_VERDICTS, idempotency_fingerprint
 
 from ._deps import (
@@ -61,6 +61,24 @@ def _parse_dt(value: Any):
 
 
 # ---------- 复核 ----------
+def _report_integrity_hit(session: Session, task: Task, *, rule: str,
+                           subject_id: str, action: str) -> None:
+    """独立性命中时登记研究诚信控制事件。
+
+    命中记录以事件形式留痕，载荷只含规则、主体与任务标识。
+    """
+    from packages.shared.ops import report_integrity_violation
+
+    try:
+        report_integrity_violation(session, rule=rule, subject_id=subject_id,
+                                   object_id=task.task_id, action=action,
+                                   actor_id="service:integrity",
+                                   project_id=task.project_id)
+    except Exception:
+        # 事件留痕失败不得掩盖原本的独立性拒绝。
+        session.rollback()
+
+
 @router.post("/tasks/{task_id}/reviews")
 def post_reviews(task_id: str, payload: dict[str, Any],
                  session: Session = Depends(get_db),
@@ -82,79 +100,40 @@ def post_reviews(task_id: str, payload: dict[str, Any],
                        "复核人须与请求主体一致",
                        {"actor_id": principal.actor_id, "reviewer_id": reviewer_id})
 
-    # 独立性：产出者不得自签。
-    if t.producer_agent_id and t.producer_agent_id == reviewer_id:
-        raise ApiError("REVIEW_SELF_CONFLICT", "复核人不得复核自己提交的产物",
-                       {"author_agent_id": t.producer_agent_id,
-                        "reviewer_agent_id": reviewer_id})
-    # 上下级回避：直属上级不得复核下级产物，且反向亦然。
-    from packages.db.models import Agent
-    reviewer = session.get(Agent, reviewer_id)
-    producer = session.get(Agent, t.producer_agent_id) if t.producer_agent_id else None
-    if t.producer_agent_id and reviewer is not None \
-            and reviewer.manager_agent_id == t.producer_agent_id:
-        raise ApiError("REVIEW_SELF_CONFLICT", "直属上级不得复核下级产物",
-                       {"author_agent_id": t.producer_agent_id,
-                        "reviewer_agent_id": reviewer_id})
-    if t.producer_agent_id and producer is not None \
-            and producer.manager_agent_id == reviewer_id:
-        raise ApiError("REVIEW_SELF_CONFLICT", "不得复核直属下级的产物",
-                       {"author_agent_id": t.producer_agent_id,
-                        "reviewer_agent_id": reviewer_id})
-
     results = payload.get("results") or []
-    failed: list[str] = []
     for r in results:
         if not isinstance(r, dict):
             continue
         if r.get("status") not in ("passed", "failed"):
             raise ApiError("VALIDATION_FAILED",
                            "验收项结果状态只能是 passed / failed")
-        if r.get("status") == "failed" and r.get("criterion_id"):
-            failed.append(r["criterion_id"])
 
-    if decision == "accepted" and failed:
-        raise ApiError("VALIDATION_FAILED", "存在未通过验收项，不得结论为 accepted",
-                       {"failed_criterion_ids": failed})
+    # 共享复核登记：独立性检查、Review 与 TestResult 落库、任务推进
+    # 与审计留痕都在共享层完成，API 路由与自动复核共用同一份判定规则。
+    from packages.shared.reviews import record_review
 
-    review = Review(
-        review_id=new_id("rev_"), task_id=task_id,
-        requirement_version_id=payload.get("requirement_version")
-        or t.requirement_version_id,
-        reviewer_agent_id=reviewer_id, decision=decision, results=results,
+    delivery: dict[str, Any] = {}
+    review = record_review(
+        session, task_id=task_id, reviewer_id=reviewer_id,
+        decision=decision, results=results,
         artifact_versions=list(payload.get("artifact_versions") or []),
         next_actions=list(payload.get("next_actions") or []),
-        independence_env_digest=None, created_at=now())
-    session.add(review)
-    session.flush()
+        requirement_version_id=payload.get("requirement_version"),
+        actor_id=principal.actor_id, delivery_out=delivery)
 
-    from packages.db.models import TestResult
-    for r in results:
-        if not isinstance(r, dict) or not r.get("criterion_id"):
-            continue
-        session.add(TestResult(
-            test_result_id=new_id("tr_"), criterion_id=r["criterion_id"],
-            review_id=review.review_id, expected=r.get("expected") or "",
-            actual=r.get("actual") or "", status=r.get("status"),
-            tolerance_applied=r.get("tolerance_applied"),
-            evidence_ids=list(r.get("evidence_ids") or []), created_at=now()))
-    session.flush()
-
+    failed = [r["criterion_id"] for r in results
+              if isinstance(r, dict) and r.get("status") == "failed"
+              and r.get("criterion_id")]
     task_status = {"accepted": "accepted", "rework": "rework",
                    "blocked": "blocked"}[decision]
-    from packages.shared.projects import transition_task
-    transition_task(session, task_id=task_id, to_status=task_status,
-                    expected_revision=t.revision, actor_id=principal.actor_id,
-                    reason="复核结论: " + decision,
-                    evidence_refs=[{"review_id": review.review_id}])
-
-    record_audit(session, project_id=t.project_id, actor_id=principal.actor_id,
-                 action="review.record", subject_type="review",
-                 subject_id=review.review_id,
-                 detail={"decision": decision, "failed": failed})
-    return {"review_id": review.review_id, "task_id": task_id,
-            "decision": decision, "failed_criterion_ids": failed,
-            "task_status": task_status, "recorded_at": iso(review.created_at)}
+    # 复核通过时服务端已自动完成交付闭环（组包 + 清洁环境复验），
+    # CEO 只需再点一次签收。delivery 段说明闭环结果。
+    out = {"review_id": review.review_id, "task_id": task_id,
+           "decision": decision, "failed_criterion_ids": failed,
+           "task_status": task_status, "recorded_at": iso(review.created_at)}
+    if delivery:
+        out["delivery"] = delivery
+    return out
 
 
 @router.get("/tasks/{task_id}/reviews")
@@ -422,6 +401,9 @@ def post_meeting_round(meeting_id: str, payload: dict[str, Any],
     round_index = int(m.round_index or 0) + 1
     created_statements = []
     for s in statements:
+        # speaker_agent_id 外键指向 agent 表：不在册的主体写进去就是
+        # FOREIGN KEY constraint failed —— 一次会议纪要提交变 500。
+        require_known_agent(session, s["speaker_agent_id"], field="speaker_agent_id")
         st = MeetingStatement(
             statement_id=new_id("stmt_"), meeting_id=meeting_id,
             round_index=round_index,
@@ -452,6 +434,7 @@ def post_meeting_round(meeting_id: str, payload: dict[str, Any],
         if not (a.get("owner_agent_id") or "").strip():
             raise ApiError("VALIDATION_FAILED",
                            "action_items 元素须含 owner_agent_id", {"action_item": a})
+        require_known_agent(session, a["owner_agent_id"], field="owner_agent_id")
         ai = ActionItem(
             action_item_id=new_id("ai_"), meeting_id=meeting_id,
             description=a["description"], owner_agent_id=a["owner_agent_id"],

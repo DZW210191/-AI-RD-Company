@@ -1,0 +1,26 @@
+{
+  "tool_id": "tool_ablation",
+  "version": "1.0.0",
+  "entry": "toolpacks.ablation.main",
+  "cli": "toolpacks/ablation/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "ablation_table.csv",
+    "metric_distribution.csv",
+    "effect_sizes.csv",
+    "config.yaml",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "ablation_table.csv", "type": "csv", "title": "消融结果表", "media_type": "text/csv", "role": "output"},
+    {"file": "metric_distribution.csv", "type": "csv", "title": "指标分布", "media_type": "text/csv", "role": "output"},
+    {"file": "effect_sizes.csv", "type": "csv", "title": "效应量与显著性", "media_type": "text/csv", "role": "evidence"},
+    {"file": "config.yaml", "type": "yaml", "title": "数据版本与配置", "media_type": "application/yaml", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

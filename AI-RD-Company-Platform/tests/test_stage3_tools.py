@@ -81,7 +81,7 @@ def test_t02_pending_tool_is_rejected(session):
 def test_t03_pending_tools_have_concrete_gap_reason(client):
     resp = client.get("/api/v1/tools", headers=as_(PM))
     pending = [i for i in resp.json()["items"] if i["availability"] == "pending"]
-    assert len(pending) == 9, "pending 工具应为 9 项，实际 %d" % len(pending)
+    assert len(pending) == 6, "pending 工具应为 6 项，实际 %d" % len(pending)
     for item in pending:
         reason = (item["gap_reason"] or "").strip()
         assert reason, "%s 的 gap_reason 为空" % item["tool_id"]
@@ -91,17 +91,22 @@ def test_t03_pending_tools_have_concrete_gap_reason(client):
                 "%s 的 gap_reason 是占位语: %s" % (item["tool_id"], reason)
 
 
-def test_t03_only_comm_sim_is_discipline_available(client):
+def test_t03_discipline_tools_availability(client):
+    """学科类工具：DS-06 及已激活的 DS-02/DS-04/DS-05 为 available，
+    其余学科工具仍 pending。"""
     resp = client.get("/api/v1/tools", headers=as_(PM))
     items = resp.json()["items"]
-    discipline = [i for i in items if i["tool_id"] == "tool_comm_sim"]
-    assert discipline and discipline[0]["availability"] == "available"
+    activated = {"tool_comm_sim", "tool_fixed_point_frontend",
+                 "tool_retrieval_eval", "tool_ablation"}
+    for tid in activated:
+        hit = [i for i in items if i["tool_id"] == tid]
+        assert hit and hit[0]["availability"] == "available", \
+            "%s 应为 available" % tid
     other_discipline = [i for i in items
-                        if i["tool_id"] != "tool_comm_sim"
+                        if i["tool_id"] not in activated
                         and i["tool_id"].startswith("tool_")]
-    # 学科类工具仅 DS-06 一项为 available
     pending = [i for i in other_discipline if i["availability"] == "pending"]
-    assert len(pending) == 9
+    assert len(pending) == 6
 
 
 # ---------- T04 待接入不可调度 ----------
@@ -235,8 +240,12 @@ def test_t07_new_version_does_not_modify_history(session):
                                   ToolVersion.version == "1.0.0")).scalars().first()
     old_digest = old_tv.image_digest
 
-    # 造一条指向旧版本的运行记录
-    run = Run(run_id="run_hist_1", task_id="t_none", job_id="j_none",
+    # 造一条指向旧版本的运行记录。run 的 task_id / job_id 有外键，
+    # 得指向真实存在的任务与作业 —— 测试库开着外键约束。
+    from tests.conftest import seed_task_and_job
+
+    task_id, job_id = seed_task_and_job(session)
+    run = Run(run_id="run_hist_1", task_id=task_id, job_id=job_id,
               attempt=1, tool_id="tool_comm_sim", tool_version="1.0.0",
               tool_version_id=old_tv.tool_version_id,
               runtime_digest=old_digest, rng_algorithm="PCG64", seed=20260101,
@@ -323,7 +332,11 @@ def test_t09_submit_with_wrong_version_is_stale(client, session):
 # ---------- T10 资源上限强制 ----------
 
 def test_t10_timeout_is_enforced(session):
-    """超出登记时限即失败，不静默降级。"""
+    """超出登记时限即失败，不静默降级。
+
+    工作量取足够大，使真实运行时长必然超过 1 秒时限，与机器速度无关。
+    超时后进程被终止，用例墙钟时间仍约等于时限。
+    """
     from packages.adapters.tool_runtime import ToolOutcome, execute_tool
     from packages.db.models import Tool
 
@@ -337,7 +350,8 @@ def test_t10_timeout_is_enforced(session):
     from packages.adapters.tool_runtime import ToolRequest
     req = ToolRequest(
         tool_id="tool_comm_sim", tool_version="1.0.0",
-        params={"modulations": ["BPSK"], "snr_db": [0], "n_samples": 100000,
+        params={"modulations": ["BPSK"], "snr_db": list(range(0, 10)),
+                "n_samples": 5000000,
                 "seed": 20260101, "noise_model": "awgn",
                 "rng_algorithm": "PCG64",
                 "ebn0_convention": "Eb=1",
@@ -421,11 +435,16 @@ def test_t13_first_order_only_covers_comm_sim(client, session):
         assert "spice" not in (a.title or "").lower()
 
 
-def test_t13_comm_sim_is_the_only_discipline_tool_with_toolpack():
-    """有工具包的学科工具只有 tool_comm_sim。"""
+def test_t13_only_activated_disciplines_have_toolpack():
+    """有工具包的学科工具仅限已激活的四个学科。"""
     from toolpacks.registry import load_toolpacks
 
+    activated = {"tool_comm_sim", "tool_fixed_point_frontend",
+                 "tool_retrieval_eval", "tool_ablation"}
     packs = load_toolpacks()
-    discipline_packs = [tid for tid in packs if tid != "tool_comm_sim"]
+    discipline_packs = [tid for tid in packs if tid not in activated]
     assert not discipline_packs, \
-        "首单只激活 tool_comm_sim，实际还有: %s" % discipline_packs
+        "未激活学科不应有工具包，实际还有: %s" % discipline_packs
+    # 四个已激活学科的工具包必须齐备
+    assert activated <= set(packs), \
+        "已激活学科缺工具包: %s" % sorted(activated - set(packs))

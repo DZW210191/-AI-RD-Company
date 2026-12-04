@@ -155,9 +155,16 @@ def _run_real_simulation(client, factory, project_id: str,
     if wr.status != "completed":
         raise SystemExit("真实运行未成功: %s / %s" % (wr.status, wr.error))
 
+    # 任务状态由作业侧自动推进（领作业 → running，运行结束 → submitted）。
+    # 这里只做兜底：worker 若未推进到位才手工补一步。已到目标态或已越过
+    # 目标态就跳过 —— 重复迁移 submitted → running 会被状态机判为非法。
+    order = ["draft", "blocked", "ready", "queued", "running", "submitted",
+             "accepted"]
     with factory() as s:
-        task = s.get(Task, task_id)
         for to_status in ("running", "submitted"):
+            task = s.get(Task, task_id)
+            if order.index(task.status) >= order.index(to_status):
+                continue
             task = transition_task(session=s, task_id=task_id,
                                    to_status=to_status,
                                    expected_revision=task.revision,
@@ -482,11 +489,26 @@ def _check_a07(client, project_id: str, sim: dict) -> dict:
     runs = client.get("/api/v1/tasks/%s/runs" % sim["task_id"],
                       headers=_hdr(PM)).json()
 
-    # 断线重连：SSE 带 since_seq=0 全量重放，读到的事件与快照游标对齐
-    with client.stream("GET", "/api/v1/projects/%s/events" % project_id,
-                       headers=_hdr(PM),
-                       params={"since_seq": 0}) as resp:
-        raw = "".join(chunk for chunk in resp.iter_text())
+    # 断线重连：SSE 带 since_seq=0 全量重放，读到的事件与快照游标对齐。
+    # 事件流是长连接，回放完存量事件后仍保持打开，必须临时压短存活时间，
+    # 否则读取会一直挂住。
+    import apps.api.routers.projects as projects_router
+
+    saved = (projects_router.SSE_MAX_DURATION_SECONDS,
+             projects_router.SSE_POLL_SECONDS,
+             projects_router.SSE_KEEPALIVE_SECONDS)
+    projects_router.SSE_MAX_DURATION_SECONDS = 0.4
+    projects_router.SSE_POLL_SECONDS = 0.02
+    projects_router.SSE_KEEPALIVE_SECONDS = 0.05
+    try:
+        with client.stream("GET", "/api/v1/projects/%s/events" % project_id,
+                           headers=_hdr(PM),
+                           params={"since_seq": 0}) as resp:
+            raw = "".join(chunk for chunk in resp.iter_text())
+    finally:
+        (projects_router.SSE_MAX_DURATION_SECONDS,
+         projects_router.SSE_POLL_SECONDS,
+         projects_router.SSE_KEEPALIVE_SECONDS) = saved
     replay_seqs = [int(line.split(":", 1)[1]) for line in raw.splitlines()
                    if line.startswith("id:")]
     cursor = int(snapshot["event_cursor"])
@@ -538,6 +560,11 @@ def _append_artifact_version(client, factory, project_id: str,
             media_type="text/csv", role="output",
             sha256="", size_bytes=len(content), data_level="internal",
             produced_by_run_id=sim["run_id"], created_at=now()))
+        # 版本行必须先落库，再设当前版本指针：artifact 与 artifact_version
+        # 之间存在外键环（artifact.current_version_id → artifact_version，
+        # artifact_version.artifact_id → artifact），ORM 排不出插入顺序，
+        # 指针先于版本行写入就是 FOREIGN KEY constraint failed。
+        s.flush()
         art = s.get(Artifact, artifact["artifact_id"])
         art.current_version_id = av_id
         s.commit()

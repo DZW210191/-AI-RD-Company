@@ -27,6 +27,7 @@ from packages.db.models import (
     ArtifactVersion,
     Release,
     ReleaseItem,
+    RequirementVersion,
     Run,
     Signoff,
     Task,
@@ -45,6 +46,7 @@ from packages.shared.bundler import (
 )
 from packages.shared.core import iso, new_id, now, settings
 from packages.shared.errors import ApiError
+from packages.shared.permissions import require_known_agent
 from packages.shared.readme_builder import build_readme
 from packages.shared.state_machine import RELEASE_TRANSITIONS, check_transition
 from packages.shared.toolchain import lock_text
@@ -176,6 +178,37 @@ def _tests_of(session: Session, requirement_version_id: str) -> list[dict]:
     return out
 
 
+def _known_issues_of(session: Session, requirement_version_id: str) -> list[str]:
+    """交付包的「遗留限制」——需求冻结时尚未澄清的缺口。
+
+    澄清有答复期限：CEO 沉默超期后公司会带着已知缺口定稿继续干，
+    但缺口必须一路透传到 CEO 签收时看到的 README，不能在中途
+    被悄悄消化掉。每条缺口写明问题原文与是否阻塞。
+    """
+    rv = session.get(RequirementVersion, requirement_version_id)
+    if rv is None:
+        return []
+    assumptions = rv.assumptions if isinstance(rv.assumptions, dict) else {}
+    intake = assumptions.get("intake")
+    if not isinstance(intake, dict):
+        return []
+    gaps = intake.get("unresolved_clarifications")
+    if not isinstance(gaps, list):
+        return []
+    issues = []
+    for gap in gaps:
+        if not isinstance(gap, dict):
+            continue
+        question = str(gap.get("question") or "").strip()
+        if not question:
+            continue
+        dimension = str(gap.get("dimension") or "").strip()
+        blocking = bool(gap.get("blocking"))
+        issues.append("需求冻结时未获答复的澄清（%s，%s）：%s" % (
+            dimension or "未分类", "阻塞项" if blocking else "非阻塞项", question))
+    return issues
+
+
 def assemble_release(session: Session, release: Release) -> dict:
     """组装交付包并冻结。返回 ZIP 哈希与 manifest。"""
     items = list(session.execute(
@@ -197,6 +230,7 @@ def assemble_release(session: Session, release: Release) -> dict:
         toolchain["toolchain_lock_sha256"] = sha256_bytes(lock.data)
 
     tests = _tests_of(session, release.requirement_version_id)
+    known_issues = _known_issues_of(session, release.requirement_version_id)
     readme = build_readme(
         release_id=release.release_id,
         requirement_version=release.requirement_version_id,
@@ -204,7 +238,7 @@ def assemble_release(session: Session, release: Release) -> dict:
         entries=[{"path": e.path} for e in entries],
         toolchain=toolchain,
         tests=tests,
-        known_issues=[],
+        known_issues=known_issues,
         verification_notes="复验方须在独立环境按 manifest 的 toolchain 重建环境，"
                           "按 tests 的验收矩阵逐项复算。")
 
@@ -213,7 +247,7 @@ def assemble_release(session: Session, release: Release) -> dict:
         zip_path=zip_path, release_id=release.release_id,
         requirement_version=release.requirement_version_id,
         target_os=release.target_os, entries=entries, toolchain=toolchain,
-        tests=tests, known_issues=[], readme_bytes=readme)
+        tests=tests, known_issues=known_issues, readme_bytes=readme)
 
     # manifest 落盘为对象，供 bundle 端点与复验方读取。
     save_manifest(release.release_id, result.manifest)
@@ -396,6 +430,9 @@ def sign_release(session: Session, release: Release, *, decision: str,
     """
     if not release.zip_sha256:
         raise ApiError("CONFLICT", "发布尚未冻结交付包，不可签收")
+    # signoff.signer_agent_id 外键指向 agent 表，不在册的主体写进去
+    # 就是 FOREIGN KEY constraint failed —— 签收变成 500。
+    require_known_agent(session, signer_agent_id, field="signer_agent_id")
     so = Signoff(
         signoff_id=new_id("sign_"), release_id=release.release_id,
         decision=decision, reason=reason, signer_agent_id=signer_agent_id,

@@ -188,4 +188,87 @@ describe("投影层", () => {
     const scene = projectScene(state, { floors: FLOORS }, DIRECTORY, [], "0", "t");
     expect(scene.agents.find((a) => a.agent_id === "agent:comm")?.parallel_count).toBe(1);
   });
+
+  it("已交付的 accepted 任务不计入并行任务数", () => {
+    // accepted 是终态：已交付的不再占工位，也不算「手上还有别的活」。
+    const s = snapshot();
+    s.tasks.push({
+      task_id: "task_done",
+      key: "T-0",
+      title: "已交付",
+      status: "accepted",
+      owner_id: "agent:comm",
+      revision: 3,
+    });
+    s.tasks.push({
+      task_id: "task_d",
+      key: "T-4",
+      title: "并行项",
+      status: "running",
+      owner_id: "agent:comm",
+      revision: 1,
+    });
+    const state = initState(s);
+    const scene = projectScene(state, { floors: FLOORS }, DIRECTORY, [], "0", "t");
+    const comm = scene.agents.find((a) => a.agent_id === "agent:comm");
+    // 名下共 3 个任务，其中 1 个已 accepted → 在办 2 个 → 并行 1。
+    expect(comm?.parallel_count).toBe(1);
+  });
+
+  it("主任务优先取在办任务，已交付的不抢占主任务", () => {
+    const s = snapshot();
+    s.tasks.find((t) => t.task_id === "task_a")!.status = "accepted";
+    s.tasks.push({
+      task_id: "task_d",
+      key: "T-4",
+      title: "并行项",
+      status: "running",
+      owner_id: "agent:comm",
+      revision: 1,
+    });
+    const state = initState(s);
+    const scene = projectScene(state, { floors: FLOORS }, DIRECTORY, [], "0", "t");
+    const comm = scene.agents.find((a) => a.agent_id === "agent:comm");
+    expect(comm?.task_id).toBe("task_d");
+    expect(comm?.primary_task).toBe("并行项");
+  });
+
+  it("全部任务已交付时仍保留主任务作为最后落点", () => {
+    const s = snapshot();
+    s.tasks.find((t) => t.task_id === "task_a")!.status = "accepted";
+    const state = initState(s);
+    const scene = projectScene(state, { floors: FLOORS }, DIRECTORY, [], "0", "t");
+    const comm = scene.agents.find((a) => a.agent_id === "agent:comm");
+    expect(comm?.task_id).toBe("task_a");
+    expect(comm?.parallel_count).toBe(0);
+  });
+
+  it("在册但无任务的成员也上地图，状态为空闲且无主任务", () => {
+    const dir = new Map([
+      ...DIRECTORY,
+      ["agent:reviewer", { agent_id: "agent:reviewer", display_name: "独立复核人", role_key: "reviewer" }],
+    ]);
+    const state = initState(snapshot());
+    const scene = projectScene(state, { floors: FLOORS }, dir, [], "0", "t");
+    const reviewer = scene.agents.find((a) => a.agent_id === "agent:reviewer");
+    expect(reviewer).toBeDefined();
+    expect(reviewer?.state).toBe("idle");
+    expect(reviewer?.task_id).toBe("");
+    expect(reviewer?.primary_task).toBe("");
+  });
+
+  it("岗位按绑定表落位，不按哈希随机分配", () => {
+    const dir = new Map([
+      ["agent:comm", { agent_id: "agent:comm", display_name: "通信工程师", role_key: "researcher" }],
+      ["agent:reviewer", { agent_id: "agent:reviewer", display_name: "独立复核人", role_key: "reviewer" }],
+    ]);
+    const state = initState(snapshot());
+    const scene = projectScene(state, { floors: FLOORS }, dir, [], "0", "t");
+    // STATION_ROOM：通信工程师在验证区，复核人在验证区旁。
+    // 测试楼层只建了 room_cmd 与 room_lib，未登记的房间退回稳定哈希，
+    // 因此这里断言的是「落位确定且非空」。
+    const comm = scene.agents.find((a) => a.agent_id === "agent:comm");
+    expect(comm?.room_id).toBeTruthy();
+    expect(comm?.anchor_id).toBeTruthy();
+  });
 });

@@ -1,0 +1,13 @@
+{"query_id": "q_hold_01", "split": "holdout", "text": "混合检索里词面和语义两部分是怎么融合的", "relevant_doc_ids": ["doc_001"], "answer": "混合检索把词面匹配与语义向量匹配结合，两部分加权融合后排序"}
+{"query_id": "q_hold_02", "split": "holdout", "text": "精度和召回率的定义以及两者的权衡", "relevant_doc_ids": ["doc_002"], "answer": "召回率衡量被召回的相关文档占全部相关文档的比例，精度衡量召回结果中相关文档的占比，二者互为权衡"}
+{"query_id": "q_hold_03", "split": "holdout", "text": "留出集为什么不能进索引", "relevant_doc_ids": ["doc_004"], "answer": "留出集不参与索引构建，若留出文档出现在索引里评测结果就不再反映真实的泛化能力"}
+{"query_id": "q_hold_04", "split": "holdout", "text": "随机投影稠密向量的构造方式", "relevant_doc_ids": ["doc_005"], "answer": "随机投影把稀疏的词向量映射到固定维度的稠密空间，投影矩阵由随机种子决定"}
+{"query_id": "q_hold_05", "split": "holdout", "text": "引用可核验率检查什么", "relevant_doc_ids": ["doc_006"], "answer": "引用可核验率检查被引用的支撑句是否真的出自被引文档"}
+{"query_id": "q_hold_06", "split": "holdout", "text": "失败样本分类包括哪些类别", "relevant_doc_ids": ["doc_007"], "answer": "失败样本分类把评测失败拆成互斥的原因类别，每类占比可复核"}
+{"query_id": "q_hold_07", "split": "holdout", "text": "中文语料的词切分怎么处理", "relevant_doc_ids": ["doc_009"], "answer": "中文按单字与双字组合切分能捕捉部分词组，英文按词切分"}
+{"query_id": "q_hold_08", "split": "holdout", "text": "停用词表不处理会有什么后果", "relevant_doc_ids": ["doc_010"], "answer": "停用词表过滤掉高频但无区分度的词，不处理会让它们主导余弦相似度"}
+{"query_id": "q_dev_01", "split": "dev", "text": "标注集是怎么构建的", "relevant_doc_ids": ["doc_003"], "answer": "标注集的构建流程是先定义评估目标与相关性标准，再抽样挑选查询，逐条判定相关文档并给出参考答案"}
+{"query_id": "q_dev_02", "split": "dev", "text": "低比例区间的置信区间怎么算", "relevant_doc_ids": ["doc_011"], "answer": "比例型指标在低比例区间不适用正态近似，应当使用 Wilson 区间或零错误时的单侧上界"}
+{"query_id": "q_dev_03", "split": "dev", "text": "评估集与索引语料分离的必要性", "relevant_doc_ids": ["doc_012"], "answer": "标注的相关文档从未出现在索引里说明标注与语料划分矛盾，这类矛盾要单独归类"}
+{"query_id": "q_train_01", "split": "train", "text": "确定性评测里并列排序怎么打破", "relevant_doc_ids": ["doc_008"], "answer": "相同得分按文档标识升序排列，保证同一输入逐位产出同一结果"}
+{"query_id": "q_train_02", "split": "train", "text": "召回失败和引用失败如何区分", "relevant_doc_ids": ["doc_007", "doc_006"], "answer": "失败样本分类把评测失败拆成互斥的原因类别，引用可核验率检查支撑句是否真的出自被引文档"}

@@ -13,11 +13,31 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
+
+import pytest
 
 from tests.conftest import CEO, PM, as_, make_project, make_requirement, make_task
 
 ROOT = __import__("os").path.dirname(
     __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+
+
+@pytest.fixture()
+def sse_fast(monkeypatch):
+    """把事件流的时间参数压到毫秒级，让流自然结束。
+
+    事件流现在是一条长连接（回放存量事件后保持打开，直到最长存活时间到期），
+    而 TestClient 会把响应体读完才返回，因此测试必须把存活时间压到极短，
+    否则读取会一直挂住。
+    """
+    import apps.api.routers.projects as projects_router
+
+    monkeypatch.setattr(projects_router, "SSE_MAX_DURATION_SECONDS", 0.4)
+    monkeypatch.setattr(projects_router, "SSE_POLL_SECONDS", 0.02)
+    monkeypatch.setattr(projects_router, "SSE_KEEPALIVE_SECONDS", 0.05)
+    return projects_router
 
 
 def _read_sse(client, project_id: str, **params) -> list[dict]:
@@ -26,6 +46,10 @@ def _read_sse(client, project_id: str, **params) -> list[dict]:
                        headers=as_(PM), params=params) as resp:
         assert resp.status_code == 200, resp.status_code
         raw = "".join(chunk for chunk in resp.iter_text())
+    return _parse_frames(raw)
+
+
+def _parse_frames(raw: str) -> list[dict]:
     frames = []
     for block in raw.split("\n\n"):
         if not block.strip():
@@ -74,7 +98,7 @@ def test_snapshot_task_items_carry_owner_and_revision(client):
         assert field in item, "快照任务项缺字段: " + field
 
 
-def test_event_stream_streams_instead_of_buffering(client):
+def test_event_stream_streams_instead_of_buffering(client, sse_fast):
     """事件流必须真的流式返回 —— 异步端点被改成同步会退化成空响应。"""
     pid = make_project(client)
     make_requirement(client, pid)
@@ -90,7 +114,56 @@ def test_event_stream_streams_instead_of_buffering(client):
     assert "actor_id" in first["data"] and "payload" in first["data"]
 
 
-def test_event_stream_resumes_from_cursor(client):
+def test_event_stream_stays_open_and_keeps_alive(client, sse_fast):
+    """流回放完存量事件后必须保持打开，并周期发心跳。
+
+    一次性返回的流会让 EventSource 立刻收到 EOF 并进入重连循环，
+    顶栏永远显示「连接异常」。本例断言流没有提前结束，且有 keepalive 帧。
+    """
+    pid = make_project(client)
+    make_requirement(client, pid)
+    make_task(client, pid, key="T-KEEPALIVE")
+
+    started = time.time()
+    with client.stream("GET", "/api/v1/projects/%s/events" % pid,
+                       headers=as_(PM), params={"since_seq": 0}) as resp:
+        assert resp.status_code == 200
+        raw = "".join(chunk for chunk in resp.iter_text())
+    elapsed = time.time() - started
+
+    # 流在最长存活时间后才结束 —— 说明它在此之前一直保持着，
+    # 而不是回放完存量事件就立刻 EOF。
+    assert raw.count(": keepalive") >= 2, "长连接没有持续发心跳帧"
+    assert elapsed >= 0.3, "流提前结束，未保持长连接（耗时 %.3fs）" % elapsed
+
+
+def test_event_stream_pushes_new_events_while_open(client, sse_fast):
+    """流打开期间产生的新事件必须被推送，而不是只回放存量。"""
+    pid = make_project(client)
+    make_requirement(client, pid)
+
+    frames: list[dict] = []
+
+    def _reader():
+        with client.stream("GET", "/api/v1/projects/%s/events" % pid,
+                           headers=as_(PM), params={"since_seq": 0}) as resp:
+            raw = "".join(chunk for chunk in resp.iter_text())
+        frames.extend(_parse_frames(raw))
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    # 等流建好并完成存量回放
+    time.sleep(0.15)
+    make_task(client, pid, key="T-LIVE")
+    t.join(timeout=10)
+    assert not t.is_alive(), "事件流没有结束"
+
+    keys = {f["event"] for f in frames}
+    assert "task.created" in keys, "开流期间的新事件没有被推送"
+    assert max(f["id"] for f in frames) >= len(frames)
+
+
+def test_event_stream_resumes_from_cursor(client, sse_fast):
     """断线重连：since_seq 之后的事件才推送，前面的不重复。"""
     pid = make_project(client)
     make_requirement(client, pid)
@@ -104,7 +177,7 @@ def test_event_stream_resumes_from_cursor(client):
     assert min(f["id"] for f in resumed) > cut, "since_seq 未生效，重复推送了旧事件"
 
 
-def test_event_stream_accepts_last_event_id_header(client):
+def test_event_stream_accepts_last_event_id_header(client, sse_fast):
     """Last-Event-ID 与 since_seq 等价 —— 前端两种断线方式都支持。"""
     pid = make_project(client)
     make_requirement(client, pid)
@@ -120,7 +193,7 @@ def test_event_stream_accepts_last_event_id_header(client):
     assert ids and min(ids) > cut
 
 
-def test_replay_ends_at_snapshot_cursor(client):
+def test_replay_ends_at_snapshot_cursor(client, sse_fast):
     """A07：重连后重放的事件序列与快照游标一致。"""
     pid = make_project(client)
     make_requirement(client, pid)
@@ -208,6 +281,11 @@ def test_artifact_versions_expose_version_and_creator(client, session):
                                     role="output", sha256="sha256:abc", size_bytes=10,
                                     data_level="internal", produced_by_run_id=None,
                                     created_at=now()))
+        # 版本行必须先落库，再设当前版本指针：artifact 与 artifact_version
+        # 之间存在外键环（artifact.current_version_id → artifact_version，
+        # artifact_version.artifact_id → artifact）。同一次 flush 里排不出
+        # 插入顺序，指针先于版本行写入就是 FOREIGN KEY constraint failed。
+        session.flush()
         art.current_version_id = av_id
         session.commit()
         artifact_id = art.artifact_id

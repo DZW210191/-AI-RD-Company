@@ -21,7 +21,29 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "apps", "web", "src", "data")
 
-SCENE_VERSION = "1.0.0"
+SCENE_VERSION = "1.1.0"
+
+# 瓦片清单。索引即字符编码 —— 布局网格用每格一个字符表示，
+# 避免 JSON 里塞几千个对象。
+TILE_IDS = [
+    "floor_void", "floor_default", "floor_corridor", "floor_lab",
+    "floor_pending", "floor_archive", "floor_command", "floor_office",
+    "floor_meeting", "wall_top", "wall_side", "desk_workbench", "desk_data",
+    "table_meeting", "machine_verify", "machine_lab", "door_open",
+    "door_locked", "plant", "chair", "sign_post",
+]
+TILE_CHAR = {t: chr(ord("a") + i) for i, t in enumerate(TILE_IDS)}
+
+# 区域 → 地面瓦片。走廊是通行主轴，用方向性地板纹区分。
+FLOOR_TILE_BY_ZONE = {
+    "command": "floor_command",
+    "meeting": "floor_meeting",
+    "office": "floor_office",
+    "lab": "floor_lab",
+    "archive": "floor_archive",
+    "pending": "floor_pending",
+    "corridor": "floor_corridor",
+}
 
 # ---------- 总部一层 ----------
 # 48 x 32 格。指挥台位于默认视野中心偏左，会议室 / 验证区 / 归档室沿东西主轴
@@ -34,7 +56,7 @@ HQ_ROOMS = [
     ("room_lib", "资料区", 3, 12, 11, 6, "office", True, 6),
     ("room_verify", "验证区", 18, 12, 14, 6, "lab", True, 6),
     ("room_archive", "归档室", 36, 12, 9, 6, "archive", True, 3),
-    ("room_collab", "研究协作区", 3, 21, 13, 7, "office", True, 8),
+    ("room_collab", "研究协作区", 3, 21, 12, 7, "office", True, 8),
     ("room_release", "交付打包区", 20, 21, 12, 7, "lab", True, 4),
     ("room_lounge", "公告与休息区", 36, 21, 9, 7, "office", True, 6),
 ]
@@ -144,12 +166,166 @@ def institute_floor(inst_id: str, inst_name: str, labs: list[tuple]) -> dict:
             "rooms": rooms, "anchors": anchors}
 
 
+def build_tilemap(floor: dict) -> list[str]:
+    """生成逐格瓦片网格。
+
+    规则：
+      1. 先按房间矩形铺区域地面瓦片（走廊最后铺，覆盖其他房间之外的部分）。
+      2. 房间上边界铺 wall_top，左右边界铺 wall_side，形成房间轮廓。
+      3. 房间朝走廊的一侧留出门口（door_open）。
+      4. 按区域规则摆放家具：办公区工作台 + 椅子，会议区长桌 + 椅子，
+         验证区验证设备，实验区实验设备，归档区资料架，休息区植物。
+      5. 家具不占用角色锚点所在格。
+    """
+    w = floor["width_tiles"]
+    h = floor["height_tiles"]
+    grid = [["floor_void"] * w for _ in range(h)]
+
+    rooms = floor["rooms"]
+    anchors = {(a["x"], a["y"]) for a in floor["anchors"]}
+
+    def put(x: int, y: int, tile: str) -> None:
+        if 0 <= x < w and 0 <= y < h:
+            grid[y][x] = tile
+
+    # 1. 区域地面
+    for r in rooms:
+        zone = r["zone"]
+        tile = FLOOR_TILE_BY_ZONE.get(zone, "floor_default")
+        rect = r["rect"]
+        for y in range(rect["y"], rect["y"] + rect["h"]):
+            for x in range(rect["x"], rect["x"] + rect["w"]):
+                put(x, y, tile)
+
+    # 2/3. 墙体与门。走廊房间不设墙。
+    solid = [r for r in rooms if r["zone"] != "corridor"]
+    for r in solid:
+        rect = r["rect"]
+        x0, y0 = rect["x"], rect["y"]
+        rw, rh = rect["w"], rect["h"]
+        for x in range(x0, x0 + rw):
+            put(x, y0, "wall_top")
+            put(x, y0 + rh - 1, "wall_top")
+        for y in range(y0 + 1, y0 + rh - 1):
+            put(x0, y, "wall_side")
+            put(x0 + rw - 1, y, "wall_side")
+
+    # 门口：房间开在横向走廊的一侧。仅横向走廊参与 —— 纵向通道贯穿全图，
+    # 若计入会让每个房间的四面墙都判定为「临走廊」。
+    h_corridors = [r["rect"] for r in rooms
+                   if r["zone"] == "corridor" and r["rect"]["w"] > r["rect"]["h"]]
+
+    def door_cell(rect: dict) -> tuple[int, int] | None:
+        """找房间朝横向走廊的一个门口格。"""
+        x0, y0 = rect["x"], rect["y"]
+        rw, rh = rect["w"], rect["h"]
+        best = None
+        best_dist = None
+        for c in h_corridors:
+            cy0, cy1 = c["y"], c["y"] + c["h"]
+            # 走廊必须与房间在横向上有交叠，否则不是这一侧的邻接
+            if c["x"] + c["w"] <= x0 or c["x"] >= x0 + rw:
+                continue
+            for cy in range(cy0, cy1):
+                # 房间在走廊上方 → 门口开在下边界；反之开在上边界
+                if cy < y0:
+                    edge, dist = y0, y0 - cy
+                elif cy >= y0 + rh:
+                    edge, dist = y0 + rh - 1, cy - (y0 + rh - 1)
+                else:
+                    continue
+                if best_dist is None or dist < best_dist:
+                    best_dist = dist
+                    best = (x0 + rw // 2, edge)
+        return best
+
+    for r in solid:
+        cell = door_cell(r["rect"])
+        if cell:
+            put(cell[0], cell[1], "door_open")
+
+    # 4. 家具。避开锚点格与门口格。
+    door_cells = set()
+    for r in solid:
+        rect = r["rect"]
+        for x in range(rect["x"], rect["x"] + rect["w"]):
+            for y in (rect["y"], rect["y"] + rect["h"] - 1):
+                if grid[y][x] == "door_open":
+                    door_cells.add((x, y))
+
+    def free(x: int, y: int) -> bool:
+        return (x, y) not in anchors and (x, y) not in door_cells
+
+    def furn_row(x0: int, y0: int, w: int, tile: str, step: int = 1) -> None:
+        """沿一行摆放家具，每 step 格一个。跳过锚点格与门口格。"""
+        for i in range(w):
+            if i % step:
+                continue
+            x = x0 + i
+            if not free(x, y0):
+                continue
+            put(x, y0, tile)
+
+    for r in solid:
+        zone = r["zone"]
+        rect = r["rect"]
+        x0, y0 = rect["x"], rect["y"]
+        rw, rh = rect["w"], rect["h"]
+        inner_x0, inner_y0 = x0 + 1, y0 + 1
+        inner_w, inner_h = rw - 2, rh - 2
+        if inner_w <= 0 or inner_h <= 0:
+            continue
+        if zone == "office":
+            # 工作台沿上排摆，椅子在其下一排
+            furn_row(inner_x0, inner_y0, inner_w, "desk_workbench")
+            for i in range(inner_w):
+                if free(inner_x0 + i, inner_y0 + 1):
+                    put(inner_x0 + i, inner_y0 + 1, "chair")
+        elif zone == "meeting":
+            # 会议桌横贯中部，两侧摆椅
+            furn_row(inner_x0, inner_y0 + inner_h // 2, inner_w, "table_meeting")
+            for i in range(inner_w):
+                if free(inner_x0 + i, inner_y0 + inner_h // 2 - 1):
+                    put(inner_x0 + i, inner_y0 + inner_h // 2 - 1, "chair")
+        elif zone == "lab":
+            furn_row(inner_x0, inner_y0, inner_w, "machine_lab", step=2)
+            furn_row(inner_x0, inner_y0 + inner_h - 1, inner_w, "machine_verify", step=2)
+        elif zone == "archive":
+            furn_row(inner_x0, inner_y0, inner_w, "desk_data")
+        elif zone == "command":
+            furn_row(inner_x0, inner_y0, inner_w, "desk_workbench", step=2)
+        elif zone == "pending":
+            # 待接入能力位：工位已备但设备未就位，用工作台示意
+            furn_row(inner_x0, inner_y0, inner_w, "desk_workbench")
+            for i in range(inner_w):
+                if free(inner_x0 + i, inner_y0 + 1):
+                    put(inner_x0 + i, inner_y0 + 1, "chair")
+
+    # 装饰物：休息区与走廊两端
+    for r in solid:
+        if r["zone"] != "office":
+            continue
+        rect = r["rect"]
+        x0, y0 = rect["x"], rect["y"]
+        rw, rh = rect["w"], rect["h"]
+        for pos in ((x0 + 1, y0 + rh - 2), (x0 + rw - 2, y0 + rh - 2)):
+            if free(*pos):
+                put(pos[0], pos[1], "plant")
+        sx, sy = x0 + rw // 2, y0 + rh - 2
+        if free(sx, sy):
+            put(sx, sy, "sign_post")
+
+    return ["".join(TILE_CHAR[t] for t in row) for row in grid]
+
+
 def build() -> dict:
     floors = [hq_floor()]
     for inst_id, inst_name, labs in INSTITUTES:
         floors.append(institute_floor(inst_id, inst_name, labs))
+    for f in floors:
+        f["tilemap"] = build_tilemap(f)
     return {"schema_version": 1, "scene_version": SCENE_VERSION,
-            "floors": floors}
+            "tile_ids": TILE_IDS, "floors": floors}
 
 
 def canonical(obj) -> str:

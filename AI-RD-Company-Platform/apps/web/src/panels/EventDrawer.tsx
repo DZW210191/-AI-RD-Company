@@ -165,7 +165,8 @@ export function EventDrawer({
                 <span className="events__seq">#{ev.seq}</span>
                 <span className="events__text">{eventText(ev)}</span>
                 <span className="events__meta muted">
-                  {ev.actor_id} · {departmentOf(ev.actor_id)} · {ev.created_at}
+                  {agentName(ev.actor_id)} · {departmentOf(ev.actor_id)} ·{" "}
+                  {ev.created_at}
                 </span>
                 {taskId && (
                   <button

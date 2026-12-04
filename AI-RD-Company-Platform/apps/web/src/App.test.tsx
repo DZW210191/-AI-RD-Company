@@ -24,6 +24,25 @@ vi.mock("./visual/pixiScene", () => ({
     }
     syncSize(): void {}
     destroy(): void {}
+    getZoom(): number {
+      return 2;
+    }
+    getCamera(): { x: number; y: number; zoom: number } {
+      return { x: 0, y: 0, zoom: 2 };
+    }
+    panBy(): void {}
+    centerOn(): void {}
+    resetCamera(): void {}
+    hasMapFocus(): boolean {
+      return false;
+    }
+    setMapFocus(): void {}
+    getFocus(): null {
+      return null;
+    }
+    moveFocus(): void {}
+    focusFirst(): void {}
+    focusById(): void {}
   },
 }));
 

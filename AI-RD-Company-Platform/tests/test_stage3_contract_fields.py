@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import os
 
-from tests.conftest import AUDITOR, PM, as_, make_project
+from tests.conftest import (AUDITOR, PM, as_, make_project,
+                            seed_artifact_with_version, seed_task_and_job)
 
 CONTRACT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -32,21 +33,7 @@ def _assert_covers(actual: dict, required: list[str], label: str) -> None:
 
 
 def _seed_artifact(session, project_id: str) -> str:
-    from packages.db.models import Artifact, ArtifactVersion
-    from packages.shared.core import new_id, now
-
-    aid = new_id("art_")
-    av_id = new_id("av_")
-    session.add(Artifact(artifact_id=aid, project_id=project_id, type="data",
-                          title="误码率数据 CSV", created_by=PM,
-                          created_at=now()))
-    session.add(ArtifactVersion(artifact_version_id=av_id, artifact_id=aid,
-                                version_no=1, object_key="runs/x/ber.csv",
-                                media_type="text/csv", role="primary",
-                                sha256="0" * 64, size_bytes=12,
-                                data_level="internal",
-                                produced_by_run_id=None,
-                                created_at=now()))
+    aid, _av_id = seed_artifact_with_version(session, project_id)
     session.commit()
     return aid
 
@@ -55,8 +42,11 @@ def _seed_run(session, tool_version_row=None) -> str:
     from packages.db.models import Run
     from packages.shared.core import new_id, now
 
+    # run 的 task_id / job_id 有外键，必须指向真实存在的任务与作业，
+    # 不能拿占位标识糊弄 —— 测试库开着外键约束，糊弄就是违约。
+    task_id, job_id = seed_task_and_job(session)
     run_id = new_id("run_")
-    session.add(Run(run_id=run_id, task_id="t_none", job_id="j_none",
+    session.add(Run(run_id=run_id, task_id=task_id, job_id=job_id,
                     attempt=1, tool_id="tool_comm_sim",
                     tool_version=tool_version_row.version if tool_version_row else "1.0.0",
                     tool_version_id=tool_version_row.tool_version_id if tool_version_row else _any_tv(session),
@@ -67,6 +57,15 @@ def _seed_run(session, tool_version_row=None) -> str:
                     finished_at=now(), created_at=now()))
     session.commit()
     return run_id
+
+
+def _run_project_id(session, run_id: str) -> str:
+    """运行所属项目 —— 证据等从属记录的项目标识必须与运行一致。"""
+    from packages.db.models import Run, Task
+
+    run = session.get(Run, run_id)
+    task = session.get(Task, run.task_id)
+    return task.project_id
 
 
 def _any_tv(session) -> str:
@@ -115,7 +114,8 @@ def test_run_evidence_fields(client, session):
     from packages.shared.core import new_id, now
 
     run_id = _seed_run(session)
-    session.add(Evidence(evidence_id=new_id("ev_"), project_id="p_platform",
+    session.add(Evidence(evidence_id=new_id("ev_"),
+                         project_id=_run_project_id(session, run_id),
                          run_id=run_id, kind="measured", digest="0" * 64,
                          source_ref="runs/x/ber_by_snr.csv",
                          artifact_version_id=None, created_at=now()))

@@ -373,3 +373,43 @@ def test_probe_profile_reports_ok(session: Session, cred):
     report = probe_profile(profile, transport=lambda *a, **k: ("ok", 1, 1))
     assert report.reachable is True
     assert report.credential_present is True
+
+
+# ---------- 输出提取 ----------
+
+def test_extract_json_tolerates_narrative_prefix():
+    """模型在 JSON 前带自然语言叙述时仍能提取出对象。
+
+    开思考模式的端点会把思考内容作为普通文本块回传，那段叙述混在正文
+    前面 —— 提取不能只靠「首个 { 到末个 }」的贪婪切法。
+    """
+    from packages.adapters.model_client import _extract_json
+
+    text = ('我先核对两件事：一是理论基准值，二是样本量要求。'
+            '{"intent_summary": "做一条 QPSK 链路", "deliverables": []}')
+    assert _extract_json(text)["intent_summary"] == "做一条 QPSK 链路"
+
+
+def test_extract_json_ignores_braces_inside_narrative():
+    """叙述里的花括号不得把 JSON 切坏。"""
+    from packages.adapters.model_client import _extract_json
+
+    text = ('我先看 {备注} 这一段，然后给出结果。'
+            '{"a": 1, "b": {"c": 2}}')
+    assert _extract_json(text) == {"a": 1, "b": {"c": 2}}
+
+
+def test_extract_json_handles_braces_inside_strings():
+    """字符串字面量里的括号不参与配对。"""
+    from packages.adapters.model_client import _extract_json
+
+    text = '{"note": "取 {x} 与 {y}", "v": 1}'
+    assert _extract_json(text) == {"note": "取 {x} 与 {y}", "v": 1}
+
+
+def test_extract_json_parses_fenced_block():
+    """```json 围栏照常解析。"""
+    from packages.adapters.model_client import _extract_json
+
+    text = '```json\n{"a": 1}\n```'
+    assert _extract_json(text) == {"a": 1}

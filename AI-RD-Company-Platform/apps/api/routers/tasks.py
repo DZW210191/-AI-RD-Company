@@ -23,7 +23,7 @@ from packages.db.session import get_db
 from packages.shared.audit import record_audit
 from packages.shared.core import iso
 from packages.shared.errors import ApiError
-from packages.shared.permissions import Principal
+from packages.shared.permissions import Principal, require_known_agent
 from packages.shared.projects import (
     create_task,
     freeze_requirement,
@@ -370,6 +370,7 @@ def patch_task(task_id: str, payload: dict[str, Any],
         raise ApiError("REVISION_CONFLICT", "任务已被他人修改",
                        {"current_revision": t.revision})
     if payload.get("owner_id") is not None:
+        require_known_agent(session, payload["owner_id"], field="owner_id")
         t.owner_agent_id = payload["owner_id"]
     if payload.get("priority") is not None:
         t.priority = int(payload["priority"])

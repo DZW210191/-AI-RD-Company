@@ -15,10 +15,31 @@ class FakeEventSource {
   onmessage: ((ev: MessageEvent<string>) => void) | null = null;
   closed = false;
   url: string;
+  /** 具名帧监听器。服务端按契约发 `event: <类型>`，浏览器只把无类型帧交给 onmessage。 */
+  private listeners = new Map<string, Array<(ev: MessageEvent<string>) => void>>();
 
   constructor(url: string) {
     this.url = url;
     FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(
+    type: string,
+    fn: (ev: MessageEvent<string>) => void,
+  ): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  /** 投递一帧。type 为空表示无类型帧，走 onmessage。 */
+  emit(type: string, data: string): void {
+    const ev = { data } as MessageEvent<string>;
+    if (!type) {
+      this.onmessage?.(ev);
+      return;
+    }
+    for (const fn of this.listeners.get(type) ?? []) fn(ev);
   }
 
   close(): void {
@@ -63,9 +84,7 @@ describe("事件存储", () => {
     });
     store.connect();
     const src = FakeEventSource.instances[0]!;
-    src.onmessage?.({
-      data: JSON.stringify(serverEvent(7)),
-    } as MessageEvent<string>);
+    src.emit("task.transitioned", JSON.stringify(serverEvent(7)));
     expect(store.getCursor()).toBe(7);
     expect(seen).toHaveLength(1);
 
@@ -79,6 +98,21 @@ describe("事件存储", () => {
     store.close();
   });
 
+  it("具名帧被消费 —— 服务端按 event: <类型> 发帧，不走 onmessage", () => {
+    install();
+    const seen: ServerEvent[] = [];
+    const store = new EventStore({
+      projectId: "proj_demo",
+      onEvent: (e) => seen.push(e),
+    });
+    store.connect();
+    const src = FakeEventSource.instances[0]!;
+    src.emit("task.created", JSON.stringify({ ...serverEvent(1), type: "task.created" }));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.type).toBe("task.created");
+    store.close();
+  });
+
   it("重复与乱序事件被丢弃", () => {
     install();
     const seen: ServerEvent[] = [];
@@ -88,9 +122,9 @@ describe("事件存储", () => {
     });
     store.connect();
     const src = FakeEventSource.instances[0]!;
-    src.onmessage?.({ data: JSON.stringify(serverEvent(5)) } as MessageEvent<string>);
-    src.onmessage?.({ data: JSON.stringify(serverEvent(5)) } as MessageEvent<string>);
-    src.onmessage?.({ data: JSON.stringify(serverEvent(3)) } as MessageEvent<string>);
+    src.emit("task.transitioned", JSON.stringify(serverEvent(5)));
+    src.emit("task.transitioned", JSON.stringify(serverEvent(5)));
+    src.emit("task.transitioned", JSON.stringify(serverEvent(3)));
     expect(seen.map((e) => e.seq)).toEqual([5]);
     store.close();
   });

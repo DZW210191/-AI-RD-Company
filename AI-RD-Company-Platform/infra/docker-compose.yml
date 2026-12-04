@@ -1,0 +1,198 @@
+# AI-RD-Company 平台部署编排（13 文档第四章表 54）
+#
+# 五类进程加两类外部依赖：
+#   web(8080) api(8000) worker×2 scheduler migrate + postgres minio redis
+#
+# 启动顺序（13 文档第六章）：
+#   1) postgres/minio/redis 健康 → 2) migrate 迁移并退出 → 3) api 就绪并写种子
+#   → 4) worker 与 scheduler 启动 → 5) web 就绪对外服务
+# 任一步失败即整体启动失败，不允许降级启动。
+#
+# 实际值放 infra/.env（不在仓库），凭据由部署环境的秘密管理注入。
+
+name: aird-platform
+
+x-platform-env: &platform-env
+  APP_ENV: ${APP_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  DATABASE_URL: ${DATABASE_URL:?DATABASE_URL 必填}
+  DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-10}
+  REDIS_URL: ${REDIS_URL:?REDIS_URL 必填}
+  SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET 必填}
+  ROOT_USER_TOKEN: ${ROOT_USER_TOKEN:?ROOT_USER_TOKEN 必填}
+  OBJECT_STORE_ENDPOINT: ${OBJECT_STORE_ENDPOINT:?OBJECT_STORE_ENDPOINT 必填}
+  OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:?OBJECT_STORE_BUCKET 必填}
+  OBJECT_STORE_ACCESS_KEY: ${OBJECT_STORE_ACCESS_KEY:?OBJECT_STORE_ACCESS_KEY 必填}
+  OBJECT_STORE_SECRET_KEY: ${OBJECT_STORE_SECRET_KEY:?OBJECT_STORE_SECRET_KEY 必填}
+  MODEL_ADAPTER_BASE_URL: ${MODEL_ADAPTER_BASE_URL:?MODEL_ADAPTER_BASE_URL 必填}
+  MODEL_ADAPTER_API_KEY: ${MODEL_ADAPTER_API_KEY:?MODEL_ADAPTER_API_KEY 必填}
+  MODEL_ADAPTER_TIMEOUT: ${MODEL_ADAPTER_TIMEOUT:-120}
+  MODEL_ADAPTER_MAX_RETRIES: ${MODEL_ADAPTER_MAX_RETRIES:-2}
+  AGENT_TOKEN_TTL: ${AGENT_TOKEN_TTL:-900}
+  SERVICE_TOKEN_TTL: ${SERVICE_TOKEN_TTL:-7200}
+  DOWNLOAD_TICKET_TTL: ${DOWNLOAD_TICKET_TTL:-300}
+  JOB_LEASE_SECONDS: ${JOB_LEASE_SECONDS:-300}
+  JOB_LEASE_MAX: ${JOB_LEASE_MAX:-1800}
+  SCHEDULER_INTERVAL: ${SCHEDULER_INTERVAL:-5}
+  SCHEDULER_MAX_CONCURRENCY: ${SCHEDULER_MAX_CONCURRENCY:-4}
+  CONTAINER_RUNTIME: ${CONTAINER_RUNTIME:?CONTAINER_RUNTIME 必填}
+  TOOL_IMAGE_REGISTRY: ${TOOL_IMAGE_REGISTRY:-local}
+  TOOL_DEFAULT_TIMEOUT: ${TOOL_DEFAULT_TIMEOUT:-3600}
+  TOOL_DEFAULT_MEMORY_MB: ${TOOL_DEFAULT_MEMORY_MB:-2048}
+  SSRF_ALLOWLIST: ${SSRF_ALLOWLIST:-}
+  RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  BACKUP_DIR: ${BACKUP_DIR:-/var/backups/aird}
+  RETENTION_DAYS: ${RETENTION_DAYS:-365}
+  VECTOR_INDEX_ENABLED: ${VECTOR_INDEX_ENABLED:-false}
+
+x-platform-image: &platform-image
+  build:
+    context: ..
+    dockerfile: infra/Dockerfile
+  image: aird-platform:${IMAGE_TAG:-1.0.0}
+
+services:
+  # ---------- 两类外部依赖 ----------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aird}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必填}
+      POSTGRES_DB: ${POSTGRES_DB:-aird}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aird} -d ${POSTGRES_DB:-aird}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2024-01-16T16-07-38Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${OBJECT_STORE_ACCESS_KEY:?OBJECT_STORE_ACCESS_KEY 必填}
+      MINIO_ROOT_PASSWORD: ${OBJECT_STORE_SECRET_KEY:?OBJECT_STORE_SECRET_KEY 必填}
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------- 一次性迁移 ----------
+  migrate:
+    <<: *platform-image
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.seed_once"]
+    environment:
+      <<: *platform-env
+      BACKUP_DIR: ${BACKUP_DIR:-/var/backups/aird}
+    volumes:
+      - backups:/var/backups/aird
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # ---------- api ----------
+  api:
+    <<: *platform-image
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *platform-env
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: on-failure:3
+
+  # ---------- worker ×2 ----------
+  worker:
+    <<: *platform-image
+    command: ["python", "-m", "apps.worker.main"]
+    environment:
+      <<: *platform-env
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: on-failure:3
+
+  worker-2:
+    <<: *platform-image
+    command: ["python", "-m", "apps.worker.main"]
+    environment:
+      <<: *platform-env
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: on-failure:3
+
+  # ---------- scheduler ----------
+  scheduler:
+    <<: *platform-image
+    command: ["python", "-m", "apps.worker.scheduler"]
+    environment:
+      <<: *platform-env
+      API_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: on-failure:3
+
+  # ---------- web ----------
+  web:
+    image: node:24-alpine
+    working_dir: /web
+    command: ["sh", "-c", "npm ci && npm run build && npx vite preview --host 0.0.0.0 --port 8080"]
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+    volumes:
+      - ../apps/web:/web
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: on-failure:3
+
+volumes:
+  pgdata:
+  miniodata:
+  redisdata:
+  backups:

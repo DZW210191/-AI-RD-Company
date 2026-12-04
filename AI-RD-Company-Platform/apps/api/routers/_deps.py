@@ -34,15 +34,20 @@ ACTOR_HEADER = "X-Actor-Id"
 
 def current_principal(
     x_actor_id: str | None = Header(default=None, alias=ACTOR_HEADER),
+    actor_id: str | None = Query(default=None),
     session: Session = Depends(get_db),
 ) -> Principal:
     """从请求头解析授权上下文。
 
+    头是首选通道。查询参数 actor_id 是回退通道 —— SSE 用 EventSource 订阅，
+    浏览器不允许自定义请求头，只能把主体标识放进查询串。
+
     未携带主体标识时按匿名处理：无任何权限位，任何需要权限的端点一律拒绝。
     """
-    if not x_actor_id:
+    resolved = x_actor_id or actor_id
+    if not resolved:
         raise ApiError("PERMISSION_DENIED", "缺少主体标识头 " + ACTOR_HEADER)
-    return resolve_principal(session, x_actor_id)
+    return resolve_principal(session, resolved)
 
 
 def require_perm(*perms: str):

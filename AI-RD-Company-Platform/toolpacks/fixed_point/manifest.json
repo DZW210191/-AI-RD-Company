@@ -1,0 +1,26 @@
+{
+  "tool_id": "tool_fixed_point_frontend",
+  "version": "1.0.0",
+  "entry": "toolpacks.fixed_point.main",
+  "cli": "toolpacks/fixed_point/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "error_breakdown.csv",
+    "spectrum.csv",
+    "snr_curve.csv",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "error_breakdown.csv", "type": "csv", "title": "各级误差贡献分解", "media_type": "text/csv", "role": "output"},
+    {"file": "spectrum.csv", "type": "csv", "title": "输出功率谱", "media_type": "text/csv", "role": "output"},
+    {"file": "snr_curve.csv", "type": "csv", "title": "位宽信噪比曲线", "media_type": "text/csv", "role": "output"},
+    {"file": "config.json", "type": "json", "title": "定点模型参数", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

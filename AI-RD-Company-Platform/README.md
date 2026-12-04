@@ -18,14 +18,14 @@ packages/
 toolpacks/             工具实现（12 登记册的可用工具）
 infra/                 部署编排、环境变量模板
 tests/                 门禁与验收测试
-docs/                  实现说明与验收记录
 ```
 
 ## 环境约束（当前开发机）
 
 - Python 3.12 / Node 24
 - **无 Docker、无本地 PostgreSQL**：开发用 SQLite（`DATABASE_URL` 切换），生产目标 PostgreSQL
-- 模型调用走 `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL`
+- 模型调用走 `MODEL_ADAPTER_BASE_URL` / `MODEL_ADAPTER_API_KEY`（部署形态）；
+  种子数据里的默认模型配置读 `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL`（开发形态）
 
 ## 常用命令
 
@@ -57,8 +57,8 @@ python -m pytest tests/ -q
 | 数据四级 | `public` / `internal` / `confidential` / `restricted` |
 | 公司常量 | `company_id=org_1`，不参与路由与隔离 |
 | 学科激活 | 十学科仅 DS-06 通信工程 `available`，其余九个 `pending` 且须写 `gap_reason` |
-| 契约计数 | 77 端点 / 49 事件 / 35 错误码 |
-| 数据模型 | 51 张表 / 467 字段 |
+| 契约计数 | 84 端点 / 50 事件 / 35 错误码 |
+| 数据模型 | 51 张表 / 483 字段 |
 
 ## 变更纪律
 

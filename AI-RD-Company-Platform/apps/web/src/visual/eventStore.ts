@@ -6,7 +6,16 @@
 // A07「断线重连后与快照一致」的要求落在这里：
 //   重连时把本地已处理的最大 seq 作为 since_seq 补齐，服务端补发缺口事件。
 
+import eventTypesRaw from "../data/eventTypes.json";
 import type { ServerEvent } from "./projection";
+
+/**
+ * 契约事件类型全集。
+ *
+ * 服务端按 SSE 规范发具名帧 `event: <类型>`，浏览器只把无类型帧交给
+ * onmessage —— 具名帧必须按类型逐个注册监听，否则事件全被丢弃。
+ */
+const EVENT_TYPES = (eventTypesRaw as { types: string[] }).types;
 
 export interface EventStoreOptions {
   projectId: string;
@@ -56,9 +65,13 @@ export class EventStore {
     this.teardownSource();
     this.setStatus("connecting");
     const base = this.options.baseUrl ?? "/api/v1";
+    // EventSource 不能自定义请求头，主体标识只能走查询参数，服务端据此解析。
     const url =
       `${base}/projects/${encodeURIComponent(this.options.projectId)}/events` +
-      `?since_seq=${this.cursor}`;
+      `?since_seq=${this.cursor}` +
+      (this.options.actorId
+        ? `&actor_id=${encodeURIComponent(this.options.actorId)}`
+        : "");
     const source = new EventSource(url, {
       withCredentials: false,
     } as EventSourceInit);
@@ -76,6 +89,12 @@ export class EventStore {
       this.scheduleReconnect();
     };
     source.onmessage = (ev) => this.handleMessage(ev as MessageEvent<string>);
+    // 具名帧：按契约事件类型逐个注册，否则 onmessage 收不到。
+    for (const type of EVENT_TYPES) {
+      source.addEventListener(type, (ev) =>
+        this.handleMessage(ev as MessageEvent<string>),
+      );
+    }
   }
 
   /**

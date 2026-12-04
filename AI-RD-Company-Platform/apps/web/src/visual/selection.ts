@@ -17,6 +17,8 @@ export class SelectionStore {
   private readonly listeners = new Set<Listener>();
   /** 焦点返回源：详情面板关闭后焦点回到原元素。 */
   private returnFocusTo: string | null = null;
+  /** 抑制选中：恢复焦点期间地图代理按钮的 focus 事件不应重开详情。 */
+  private suspended = false;
 
   get(): Selection | null {
     return this.current;
@@ -24,6 +26,7 @@ export class SelectionStore {
 
   /** 选中一个目标。重复选中同一目标不触发通知。 */
   select(selection: Selection): void {
+    if (this.suspended) return;
     if (
       this.current &&
       this.current.kind === selection.kind &&
@@ -33,6 +36,15 @@ export class SelectionStore {
     }
     this.current = selection;
     this.emit();
+  }
+
+  /** 临时抑制选中，用于焦点恢复这类不该改变业务状态的场景。 */
+  suspend(): void {
+    this.suspended = true;
+  }
+
+  resume(): void {
+    this.suspended = false;
   }
 
   /** 清除选中。 */

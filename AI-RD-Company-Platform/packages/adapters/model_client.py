@@ -233,6 +233,43 @@ class _ProviderError(Exception):
         self.message = message
 
 
+def _scan_json_object(text: str) -> Any | None:
+    """扫描出第一个完整的 JSON 对象并解析。
+
+    不能用「首个 { 到末个 }」的贪婪切法 —— 模型输出常在 JSON 前面带一段
+    自然语言叙述（开思考模式的端点尤其如此），叙述里出现 { 或 } 就会把
+    切出来的片段截坏。这里按括号配对扫描，跳过字符串字面量里的括号。
+    """
+    start = text.find("{")
+    while start >= 0:
+        depth = 0
+        in_string = False
+        escaped = False
+        for i in range(start, len(text)):
+            ch = text[i]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(text[start:i + 1])
+                    except json.JSONDecodeError:
+                        break
+        start = text.find("{", start + 1)
+    return None
+
+
 def _extract_json(text: str) -> Any:
     """从模型文本中提取 JSON 对象。模型常包裹 ```json 围栏。"""
     cleaned = text.strip()
@@ -245,13 +282,9 @@ def _extract_json(text: str) -> Any:
         return json.loads(cleaned)
     except json.JSONDecodeError:
         pass
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start >= 0 and end > start:
-        try:
-            return json.loads(cleaned[start:end + 1])
-        except json.JSONDecodeError:
-            pass
+    obj = _scan_json_object(cleaned)
+    if obj is not None:
+        return obj
     start = cleaned.find("[")
     end = cleaned.rfind("]")
     if start >= 0 and end > start:
@@ -262,9 +295,32 @@ def _extract_json(text: str) -> Any:
     raise ValueError("模型输出不含可解析的 JSON")
 
 
+def _content_text(resp: Any) -> str:
+    """从模型响应里取纯文本。
+
+    响应块不止 text 一种：开思考模式的端点会先回 thinking 块
+    （ThinkingBlock 有 .thinking 而无 .text），只认 .text 属性会漏掉正文
+    甚至抛 AttributeError。这里只收真正带文本的块。
+
+    注意端点可能把思考内容作为普通文本块回传 —— 那段叙述会混进正文，
+    解析侧靠括号配对扫描兜住（见 _extract_json）。
+    """
+    parts: list[str] = []
+    for block in getattr(resp, "content", None) or []:
+        text = getattr(block, "text", None)
+        if isinstance(text, str) and text:
+            parts.append(text)
+    return "".join(parts)
+
+
 def _call_provider(profile: ModelProfile, request: ModelRequest,
                    credential: str, timeout: float) -> tuple[str, int, int]:
-    """调用外部模型，返回 (文本, 输入词元, 输出词元)。"""
+    """调用外部模型，返回 (文本, 输入词元, 输出词元)。
+
+    一律走流式。端点侧的连接对长时间无数据返回的请求会掐断 ——
+    非流式调用在响应生成期间不吐字节，中转端点直接判超时；
+    流式持续吐字节，连接不会僵死。非流式路径留在这里没有价值。
+    """
     provider = profile.provider.lower()
     if provider == "anthropic":
         import anthropic
@@ -280,7 +336,8 @@ def _call_provider(profile: ModelProfile, request: ModelRequest,
         if request.system:
             kwargs["system"] = request.system
         try:
-            resp = client.messages.create(**kwargs)
+            with client.messages.stream(**kwargs) as stream:
+                resp = stream.get_final_message()
         except anthropic.RateLimitError as exc:
             raise _ProviderError("rate_limit", str(exc)) from exc
         except anthropic.APITimeoutError as exc:
@@ -291,7 +348,7 @@ def _call_provider(profile: ModelProfile, request: ModelRequest,
             raise _ProviderError("other", "端点返回 %s" % exc.status_code) from exc
         except anthropic.APIConnectionError as exc:
             raise _ProviderError("timeout", str(exc)) from exc
-        text = "".join(getattr(b, "text", "") or "" for b in resp.content)
+        text = _content_text(resp)
         usage = getattr(resp, "usage", None)
         return (text,
                 int(getattr(usage, "input_tokens", 0) or 0),
@@ -308,9 +365,24 @@ def _call_provider(profile: ModelProfile, request: ModelRequest,
             messages.append({"role": "system", "content": request.system})
         messages.append({"role": "user", "content": request.prompt})
         try:
-            resp = client.chat.completions.create(
+            stream = client.chat.completions.create(
                 model=profile.model_id, messages=messages,
-                max_tokens=request.max_output_tokens)
+                max_tokens=request.max_output_tokens, stream=True)
+            chunks: list[str] = []
+            in_tokens = 0
+            out_tokens = 0
+            for chunk in stream:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    in_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+                    out_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = getattr(choices[0], "delta", None)
+                part = getattr(delta, "content", None) if delta is not None else None
+                if part:
+                    chunks.append(part)
         except openai.RateLimitError as exc:
             raise _ProviderError("rate_limit", str(exc)) from exc
         except openai.APITimeoutError as exc:
@@ -321,11 +393,7 @@ def _call_provider(profile: ModelProfile, request: ModelRequest,
             raise _ProviderError("other", "端点返回 %s" % exc.status_code) from exc
         except openai.APIConnectionError as exc:
             raise _ProviderError("timeout", str(exc)) from exc
-        text = resp.choices[0].message.content or ""
-        usage = getattr(resp, "usage", None)
-        return (text,
-                int(getattr(usage, "prompt_tokens", 0) or 0),
-                int(getattr(usage, "completion_tokens", 0) or 0))
+        return ("".join(chunks), in_tokens, out_tokens)
 
     raise ApiError("MODEL_NOT_CONFIGURED", "未登记的模型供应方: " + provider,
                    {"provider": provider})
@@ -433,6 +501,11 @@ def invoke_model(session: Session, request: ModelRequest,
             if project is not None:
                 project.budget_used = float(project.budget_used or 0) + cost
                 session.flush()
+                # 记账后立即复核额度，超限即发 project.budget_exceeded 并暂停在途作业。
+                from packages.shared.ops import enforce_budget
+
+                enforce_budget(session, request.project_id, projected=0.0,
+                               actor_id="service:budget")
 
         invocation = ModelInvocation(
             invocation_id=new_id("mi_"),

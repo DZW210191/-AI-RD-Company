@@ -138,6 +138,7 @@ def post_runs(payload: dict[str, Any], session: Session = Depends(get_db),
     return {"run_id": result.run_id, "status": result.status,
             "evidence_ids": result.evidence_ids,
             "artifact_version_ids": result.artifact_version_ids,
+            "tool_cost": result.tool_cost,
             "received_at": iso(result.received_at)}
 
 
@@ -591,10 +592,16 @@ def get_artifact_download(artifact_id: str, version_id: str | None = None,
             .order_by(ArtifactVersion.version_no.desc()).limit(1)).scalar_one_or_none()
     if av is None:
         raise ApiError("ARTIFACT_MISSING", "产物无版本可下载")
-    expires = now() + datetime.timedelta(seconds=300)
+    from packages.shared.core import settings
+
+    expires = now() + datetime.timedelta(seconds=settings.download_ticket_ttl)
+    # 凭据绑定主体：他人持票兑换即拒（13 文档第七章下载凭据绑定主体）。
     ticket = sign_ticket({"artifact_id": artifact_id,
                           "artifact_version_id": av.artifact_version_id,
-                          "object_key": av.object_key, "exp": iso(expires)})
+                          "object_key": av.object_key,
+                          "actor_id": principal.actor_id,
+                          "sha256": av.sha256,
+                          "exp": iso(expires)})
     return {"download_url": "/api/v1/downloads?ticket=" + ticket,
             "sha256": av.sha256, "media_type": av.media_type,
             "expires_at": iso(expires)}
@@ -603,8 +610,12 @@ def get_artifact_download(artifact_id: str, version_id: str | None = None,
 @router.get("/downloads")
 def get_download(ticket: str, session: Session = Depends(get_db),
                  principal: Principal = Depends(require_member)) -> Any:
-    """凭据兑换下载。凭据短有效期，兑换后即刻失效。"""
+    """凭据兑换下载。凭据短有效期并绑定主体，兑换后即刻失效。
+
+    下载按需校验 sha256：对象不可变，校验不一致即 422 ARTIFACT_HASH_MISMATCH。
+    """
     from ._deps import verify_ticket
+    import hashlib
     import os
     from packages.shared.core import settings
 
@@ -612,12 +623,23 @@ def get_download(ticket: str, session: Session = Depends(get_db),
     exp = data.get("exp")
     if exp and iso(now()) > exp:
         raise ApiError("PERMISSION_DENIED", "下载凭据已过期")
+    bound_actor = data.get("actor_id")
+    if bound_actor and bound_actor != principal.actor_id:
+        raise ApiError("PERMISSION_DENIED", "下载凭据不绑定当前主体",
+                       {"actor_id": principal.actor_id})
     key = data.get("object_key") or ""
     path = os.path.join(settings.storage_root, key)
     if not os.path.exists(path):
         raise ApiError("ARTIFACT_MISSING", "产物对象不存在")
     with open(path, "rb") as fh:
         content = fh.read()
+    expected = data.get("sha256")
+    if expected:
+        actual = hashlib.sha256(content).hexdigest()
+        if actual != expected:
+            raise ApiError("ARTIFACT_HASH_MISMATCH", "产物对象哈希与登记值不一致",
+                           {"object_key": key, "expected": expected,
+                            "actual": actual})
     from fastapi.responses import Response
     return Response(content=content,
                     media_type=data.get("media_type") or "application/octet-stream")

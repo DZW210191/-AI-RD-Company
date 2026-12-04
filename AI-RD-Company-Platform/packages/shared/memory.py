@@ -16,6 +16,7 @@ from packages.db.models import MemoryEntry, MemorySource
 from packages.shared.core import iso, new_id, now
 from packages.shared.errors import ApiError
 from packages.shared.events import append_event, resolve_event_project
+from packages.shared.permissions import require_known_agent
 
 # 记忆分层：L0 工作上下文不落库；L1 事件派生；L2 条目；L3 共享知识库
 # 取值依 06 契约。10 文档以 private/department/project 描述可见范围基础，
@@ -117,6 +118,9 @@ def write_entry(session: Session, *, agent_id: str, actor_id: str,
             raise ApiError("MEMORY_CONFLICT", "存在未处理的记忆冲突",
                            {"entry_id": c.entry_id, "conflict_with": refs})
 
+    # memory_entry.agent_id 外键指向 agent 表。不在册的主体写进去
+    # 就是 FOREIGN KEY constraint failed —— 记忆写入变 500。
+    require_known_agent(session, agent_id, field="agent_id")
     entry = MemoryEntry(
         entry_id=new_id("mem_"), agent_id=agent_id, scope=scope, kind=kind,
         content_ref=content_ref, content_digest=_digest(content_ref),

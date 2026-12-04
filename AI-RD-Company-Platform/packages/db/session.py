@@ -72,10 +72,18 @@ def session_scope() -> Iterator[Session]:
 
 
 def get_db() -> Iterator[Session]:
-    """FastAPI 依赖。"""
+    """FastAPI 依赖。请求级事务边界：正常提交，异常回滚。
+
+    提交放在依赖里而不是各路由里：路由只做 flush，事务成败由依赖统一裁决。
+    缺了提交，请求返回成功但数据随 close() 回滚，写操作会静默丢失。
+    """
     s = get_session_factory()()
     try:
         yield s
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
     finally:
         s.close()
 

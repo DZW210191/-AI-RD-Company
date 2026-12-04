@@ -139,3 +139,63 @@ export function paintOrder(
       : a.y - b.y,
   );
 }
+
+// ---------- 相机 ----------
+
+export interface CameraState {
+  /** 视口左上角在世界像素中的位置。 */
+  x: number;
+  y: number;
+}
+
+export interface WorldSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * 相机边界钳制。
+ *
+ * 相机 x/y 是视口左上角在世界像素中的位置 —— 世界原点渲染在屏幕 x = camera.x 处。
+ * 因此视口完整落在世界内的合法区间是 [view - world, 0]：
+ *   0 表示视口左上角与世界原点重合（看到世界最左侧），
+ *   view - world 表示视口右边缘与世界右边缘重合（看到世界最右侧）。
+ * 世界比视口小时无从平移，居中显示。
+ */
+export function clampCamera(
+  cam: CameraState,
+  world: WorldSize,
+  view: { width: number; height: number },
+): CameraState {
+  const clampAxis = (value: number, worldSize: number, viewSize: number) => {
+    if (worldSize <= viewSize) return (worldSize - viewSize) / 2;
+    return Math.min(0, Math.max(viewSize - worldSize, value));
+  };
+  return {
+    x: clampAxis(cam.x, world.width, view.width),
+    y: clampAxis(cam.y, world.height, view.height),
+  };
+}
+
+/**
+ * 缩放时保持「指挥台居中偏左」的锚点。
+ *
+ * 03b 布局规则把总部指挥台放在默认视野中心偏左，缩放时这一点必须保持，
+ * 否则切换缩放档会让人失去方位感。锚点固定落在视口的 35% / 45% 处。
+ *
+ * world 容器平移量为 camera.x，因此世界像素 P 出现在屏幕 camera.x + P 上；
+ * 要让它落在视口的 35% 处，相机须取 camera.x = 0.35 * 视宽 - P。
+ */
+export function anchorForZoom(
+  anchor: { x: number; y: number },
+  zoom: ZoomLevel,
+  world: WorldSize,
+  view: { width: number; height: number },
+): CameraState {
+  const px = TILE_RENDER_PX[zoom];
+  const next = {
+    x: view.width * 0.35 - (anchor.x + 0.5) * px,
+    y: view.height * 0.45 - (anchor.y + 0.5) * px,
+  };
+  return clampCamera(next, world, view);
+}

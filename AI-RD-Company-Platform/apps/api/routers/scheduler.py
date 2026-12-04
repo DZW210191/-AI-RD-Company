@@ -26,10 +26,10 @@ from packages.db.models import (
 )
 from packages.db.session import get_db
 from packages.shared.audit import record_audit
-from packages.shared.core import iso, new_id, now
+from packages.shared.core import as_utc, iso, new_id, now
 from packages.shared.errors import ApiError
 from packages.shared.events import append_event
-from packages.shared.permissions import Principal, check_signoff
+from packages.shared.permissions import Principal, check_signoff, require_known_agent
 from packages.shared.scheduler import (
     dispatch_and_place,
     load_candidates,
@@ -50,13 +50,21 @@ from ._deps import (
 
 router = contract_router(tags=["调度与工具"])
 
+# 契约的队列态 → 任务状态集合。契约 state 取 waiting、dispatched、blocked、leased。
+_TASK_STATUSES_BY_QUEUE_STATE = {
+    "waiting": ["draft", "ready"],
+    "dispatched": ["queued", "running"],
+    "blocked": ["blocked"],
+    "leased": ["running"],
+}
+
 
 # ---------- 调度队列 ----------
 @router.post("/scheduler/queue")
 def post_scheduler_queue(payload: dict[str, Any], session: Session = Depends(get_db),
                          principal: Principal = Depends(require_member)) -> dict:
     """调度队列视图。返回待调度任务与各岗位负载分布。"""
-    lim = limit_of(payload.get("limit"), default=50, maximum=200)
+    lim = limit_of(payload.get("limit"), default=100, maximum=500)
     project_id = payload.get("project_id")
     state = payload.get("state")
     reason = payload.get("reason")
@@ -66,22 +74,40 @@ def post_scheduler_queue(payload: dict[str, Any], session: Session = Depends(get
         principal.require_project(project_id)
         stmt = stmt.where(Task.project_id == project_id)
     if state:
-        stmt = stmt.where(Task.status == state)
+        # 契约的 state 取队列态而非任务态：waiting/dispatched/blocked/leased。
+        mapped = _TASK_STATUSES_BY_QUEUE_STATE.get(state)
+        if mapped is None:
+            raise ApiError("VALIDATION_FAILED",
+                           "state 取值须为 waiting、dispatched、blocked 或 leased",
+                           {"state": state})
+        stmt = stmt.where(Task.status.in_(mapped))
     tasks = list(session.execute(
         stmt.order_by(Task.priority.desc(), Task.created_at).limit(lim)).scalars())
     if reason:
         tasks = [t for t in tasks if (t.block_reason or "") == reason]
 
     items = []
+    now_dt = now()
     for t in tasks:
         last = session.execute(
             select(DispatchDecision).where(DispatchDecision.task_id == t.task_id)
             .order_by(DispatchDecision.created_at.desc()).limit(1)).scalar_one_or_none()
+        candidate_count = 0
+        if last is not None and isinstance(last.candidates, dict):
+            candidate_count = int(last.candidates.get("considered") or 0)
+        created = as_utc(t.created_at)
+        waiting_seconds = (max(0.0, (now_dt - created).total_seconds())
+                           if created else 0.0)
         items.append({"task_id": t.task_id, "project_id": t.project_id,
                       "key": t.key, "title": t.title, "status": t.status,
+                      "state": _queue_state(t),
                       "priority": t.priority, "owner_id": t.owner_agent_id,
+                      "waiting_since": iso(t.created_at),
+                      "waiting_seconds": round(waiting_seconds, 1),
                       "block_reason": t.block_reason,
                       "blocked_reason": last.blocked_reason if last else None,
+                      "blocked_scope": _blocked_scope(t),
+                      "candidate_count": candidate_count,
                       "required_capabilities": list(t.required_capabilities or []),
                       "required_tools": list(t.allowed_tools or []),
                       "review_only": bool(t.review_only)})
@@ -92,8 +118,49 @@ def post_scheduler_queue(payload: dict[str, Any], session: Session = Depends(get
                      "current_load": c.current_load,
                      "max_concurrency": c.max_concurrency,
                      "availability": c.availability,
+                     "utilization": round(c.load_ratio(), 4),
                      "load_ratio": round(c.load_ratio(), 4)})
-    return {"items": items, "load": load, "total": len(items)}
+    # 六项观测指标（11 文档第九章表 8）。观测是项目健康度的度量，
+    # 不是对任何人的评价 —— 因此不含 agent 维度的成功率。
+    from packages.shared.observability import collect
+
+    report = collect(session, project_id=project_id)
+    out = {"items": items, "load": load, "total": len(items),
+           "observability": report.to_dict()}
+    if project_id:
+        from packages.shared.observability import project_metrics
+
+        out["metrics"] = project_metrics(session, project_id)
+    return out
+
+
+def _queue_state(t: Task) -> str:
+    """队列状态。契约取值：waiting、dispatched、blocked、leased。"""
+    if t.status == "blocked":
+        return "blocked"
+    if t.status in ("queued", "running"):
+        return "dispatched"
+    return "waiting"
+
+
+def _blocked_scope(t: Task) -> str:
+    """阻塞范围：说明阻塞发生在能力、工具、依赖还是资源上。"""
+    if t.status != "blocked":
+        return ""
+    reason = t.block_reason or ""
+    if reason in ("DEPENDENCY_NOT_MET", "DEPENDENCY_CYCLE"):
+        return "dependency"
+    if reason == "TOOL_NOT_REGISTERED":
+        return "tool"
+    if reason == "NO_CAPABLE_AGENT":
+        return "capability"
+    if reason == "MODEL_NOT_CONFIGURED":
+        return "model"
+    if reason == "DISPATCH_REJECTED":
+        return "independence"
+    if reason == "BUDGET_EXCEEDED":
+        return "budget"
+    return "other"
 
 
 @router.post("/tasks/{task_id}/dispatch")
@@ -153,11 +220,19 @@ def post_task_dispatch(task_id: str, payload: dict[str, Any],
     t.updated_at = now()
     session.flush()
 
+    tool_id = (list(t.allowed_tools or []) or [None])[0]
+    tool_version = None
+    if tool_id:
+        from packages.shared.tool_registry import latest_tool_version
+
+        tv = latest_tool_version(session, tool_id)
+        tool_version = tv.version if tv is not None else None
+
     job = Job(
         job_id="job_" + task_id.split("_", 1)[-1][:12],
         task_id=task_id, state="pending", priority=t.priority, attempt=0,
-        required_tool_id=(list(t.allowed_tools or []) or [None])[0],
-        required_tool_version=None, max_attempts=3, not_before=now(),
+        required_tool_id=tool_id,
+        required_tool_version=tool_version, max_attempts=3, not_before=now(),
         created_at=now(), updated_at=now())
     session.add(job)
     session.flush()
@@ -404,6 +479,8 @@ def post_releases(payload: dict[str, Any], session: Session = Depends(get_db),
         raise ApiError("VALIDATION_FAILED", "delivery_format 目前仅支持 zip",
                        {"delivery_format": delivery_format})
 
+    # release.created_by 外键指向 agent 表：主体不在册写进去就是 FK 违约。
+    require_known_agent(session, principal.actor_id, field="created_by")
     release = Release(
         release_id=new_id("rel_"), project_id=project_id,
         requirement_version_id=requirement_version, status="draft",
@@ -499,10 +576,13 @@ def get_release_bundle(release_id: str, session: Session = Depends(get_db),
                                    release_zip_path(release_id),
                                    settings.storage_root).replace("\\", "/"),
                                "media_type": "application/zip",
+                               "actor_id": principal.actor_id,
+                               "sha256": r.zip_sha256,
                                "exp": iso(expires)})
     manifest_ticket = sign_ticket({"release_id": release_id,
                                    "object_key": "releases/%s/manifest.json" % release_id,
                                    "media_type": "application/json",
+                                   "actor_id": principal.actor_id,
                                    "exp": iso(expires)})
     zip_url = "/api/v1/downloads?ticket=" + zip_ticket
     return {"download_url": zip_url,
@@ -606,6 +686,7 @@ def post_release_signoff(release_id: str, payload: dict[str, Any],
     改动须生成新版本重新验收。
     """
     from packages.shared.releases import sign_release, transition_release
+    from packages.shared.retention import close_project_on_signoff
 
     r = session.get(Release, release_id)
     if r is None:
@@ -657,6 +738,16 @@ def post_release_signoff(release_id: str, payload: dict[str, Any],
                  subject_id=release_id,
                  detail={"decision": decision, "signoff_id": so.signoff_id,
                          "zip_sha256": r.zip_sha256})
+    # 签收即收尾：签收通过 → 项目推进到已签收；退回 → 项目退回联调。
+    # 收尾失败不推翻签收结论 —— 结论已经成立，项目状态没跟上另有审计可查。
+    closeout = close_project_on_signoff(session, r, decision,
+                                        actor_id=principal.actor_id)
+    if not closeout.get("ok"):
+        record_audit(session, project_id=r.project_id, actor_id=principal.actor_id,
+                     action="project.signoff_closeout_failed",
+                     subject_type="project", subject_id=r.project_id,
+                     detail={"release_id": release_id,
+                             "reason": closeout.get("reason", "")})
     return {"release_id": release_id, "signoff_id": so.signoff_id,
             "status": "signed" if decision == "accepted" else "rejected",
             "signed_at": iso(so.signed_at)}
