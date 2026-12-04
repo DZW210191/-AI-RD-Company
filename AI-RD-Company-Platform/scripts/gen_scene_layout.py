@@ -102,31 +102,22 @@ def hq_floor() -> dict:
 
 INSTITUTES = [
     ("inst_chip", "电子与芯片研究院", [
-        ("DS-01", "lab_spice_pd", "SPICE 电路仿真", "pending",
-         "SPICE 模型库与叠层参数未就位"),
-        ("DS-02", "lab_fixed_point_frontend", "定点模型前端", "pending",
-         "定点模型的目标器件位宽与缩放方案未指定"),
-        ("DS-03", "lab_eda_flow", "EDA 版图流程", "pending",
-         "PDK 版本未锁定，工艺角集合未定义"),
+        ("DS-01", "lab_pdn", "电源域实验室", "available", ""),
+        ("DS-02", "lab_dsp_frontend", "定点前端实验室", "available", ""),
+        ("DS-03", "lab_ic_flow", "综合布局布线实验室", "available", ""),
     ]),
     ("inst_ai", "信息通信与 AI 研究院", [
-        ("DS-04", "lab_retrieval_eval", "检索评测台", "pending",
-         "标注集尚未构建，抽取模型未选定"),
-        ("DS-05", "lab_ablation", "消融实验台", "pending",
-         "数据集许可未确认，算力配额未定"),
-        ("DS-06", "lab_comm_sim", "通信仿真实验台", "available", ""),
+        ("DS-04", "lab_info_science", "信息科学实验室", "available", ""),
+        ("DS-05", "lab_ai_eval", "消融评估实验室", "available", ""),
+        ("DS-06", "lab_comm_theory", "通信理论实验室", "available", ""),
     ]),
     ("inst_phys", "物理与计算科学研究院", [
-        ("DS-07", "lab_fem_solver", "有限元求解台", "pending",
-         "具体物理问题尚未选定，求解器未锁定"),
+        ("DS-07", "lab_numerics", "数值求解实验室", "available", ""),
     ]),
     ("inst_chem", "化学与医药研究院", [
-        ("DS-08", "lab_mol_property", "性质预测台", "pending",
-         "性质预测模型未选定，量化数据许可待核"),
-        ("DS-09", "lab_scaffold_split", "骨架拆分台", "pending",
-         "数据集许可待核，结构合理性规则未定义"),
-        ("DS-10", "lab_evidence_tier", "证据分级台", "pending",
-         "临床数据授权未取得，标注规则集未成文"),
+        ("DS-08", "lab_chem_domain", "性质预测实验室", "available", ""),
+        ("DS-09", "lab_medchem", "骨架跃迁实验室", "available", ""),
+        ("DS-10", "lab_medicine", "证据分层实验室", "available", ""),
     ]),
 ]
 

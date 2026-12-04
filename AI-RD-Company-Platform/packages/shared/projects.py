@@ -47,16 +47,19 @@ PLATFORM_PROJECT_ID = "p_platform"
 # 执行工程师。
 #
 # 后三位的必要性：派发层的硬过滤会检查「任务所在项目的成员里有没有
-# 人能做这件事」，跨项目的人一律排除。DS-02（定点前端）、DS-04（检索
-# 评测）、DS-05（消融）激活后，这三个学科的工具在不在项目成员里直接
-# 决定任务派不派得出去 —— 不加就是「工具已接入但永远派不了」。
+# 人能做这件事」，跨项目的人一律排除。十个学科全部激活后，这些学科
+# 的工具在不在项目成员里直接决定任务派不派得出去 —— 不加就是
+# 「工具已接入但永远派不了」。
 DEFAULT_MEMBERS = [
     ("agent:pm", "role_pm"),
     ("agent:comm", "role_comm"),
     ("agent:reviewer", "role_reviewer"),
     ("agent:chip_sde", "role_hardware"),
+    ("agent:chip_hw", "role_hardware"),
     ("agent:ai_ml", "role_ai"),
     ("agent:ai_eval", "role_ai"),
+    ("agent:phys_sim", "role_physicist"),
+    ("agent:chem_info", "role_chemist"),
 ]
 
 

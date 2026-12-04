@@ -7,7 +7,7 @@
 - 校验结果：每条判据带 criterion/level/actual.p_hat，阶段 7 的
   独立复核链路才能抽到测量并比对
 - 复现性：同种子两次运行输出一致
-- 激活状态：四个已激活学科的工具在登记册里为 available，
+- 激活状态：十个学科的工具在登记册里为 available，
   且都配有工具包
 """
 from __future__ import annotations
@@ -16,6 +16,14 @@ import json
 import os
 
 import pytest
+
+# 十个学科研究工具（12 登记册第二层）
+DISCIPLINE_TOOL_IDS = {
+    "tool_comm_sim", "tool_spice_pd", "tool_fixed_point_frontend",
+    "tool_eda_flow", "tool_retrieval_eval", "tool_ablation",
+    "tool_fem_solver", "tool_mol_property", "tool_scaffold_split",
+    "tool_evidence_tier",
+}
 
 
 # ---------- 参数校验 ----------
@@ -386,15 +394,13 @@ def test_ablation_same_seed_same_output(tmp_path):
 # ---------- 激活状态 ----------
 
 def test_activated_disciplines_have_available_tools(client):
-    """四个已激活学科的工具在登记册里均为 available 且有具体工具包。"""
+    """十个学科的工具在登记册里均为 available 且有具体工具包。"""
     from tests.conftest import PM, as_
     from toolpacks.registry import load_toolpacks
 
-    activated = {"tool_comm_sim", "tool_fixed_point_frontend",
-                 "tool_retrieval_eval", "tool_ablation"}
     resp = client.get("/api/v1/tools", headers=as_(PM))
     items = resp.json()["items"]
-    for tid in activated:
+    for tid in DISCIPLINE_TOOL_IDS:
         hit = [i for i in items if i["tool_id"] == tid]
         assert hit, "登记册缺少工具: " + tid
         assert hit[0]["availability"] == "available", \
@@ -402,7 +408,7 @@ def test_activated_disciplines_have_available_tools(client):
         assert not (hit[0].get("gap_reason") or "").strip(), \
             "%s 已激活但仍带缺口说明" % tid
     packs = load_toolpacks()
-    assert activated <= set(packs)
+    assert DISCIPLINE_TOOL_IDS <= set(packs)
 
 
 def test_activated_disciplines_have_labs_and_capabilities(client):
@@ -410,15 +416,20 @@ def test_activated_disciplines_have_labs_and_capabilities(client):
     from tests.conftest import PM, as_
 
     resp = client.get("/api/v1/tools", headers=as_(PM))
-    for tid in ("tool_fixed_point_frontend", "tool_retrieval_eval",
-                "tool_ablation"):
+    for tid in DISCIPLINE_TOOL_IDS:
         hit = [i for i in resp.json()["items"] if i["tool_id"] == tid][0]
         assert hit["discipline_code"], "%s 未挂到学科" % tid
 
 
-def test_pending_tools_still_have_concrete_gap(client):
+def test_pending_tools_still_have_concrete_gap(client, session):
     """未接入的工具仍须写具体缺口，不得是占位语。"""
     from tests.conftest import PM, as_
+    from packages.shared.tool_registry import set_availability
+
+    set_availability(session, "tool_spice_pd", "pending",
+                     actor_id="service:tooladmin",
+                     gap_reason="SPICE 模型库未就位")
+    session.commit()
 
     resp = client.get("/api/v1/tools", headers=as_(PM))
     pending = [i for i in resp.json()["items"]
@@ -435,15 +446,15 @@ def test_tool_param_defaults_cover_activated_tools():
     """分解层给新工具配了缺省参数，任务才有可执行输入。"""
     from packages.shared.decomposition import TOOL_PARAM_DEFAULTS
 
-    for tid in ("tool_fixed_point_frontend", "tool_retrieval_eval",
-                "tool_ablation"):
+    for tid in DISCIPLINE_TOOL_IDS:
         assert tid in TOOL_PARAM_DEFAULTS, "%s 缺缺省参数" % tid
         assert TOOL_PARAM_DEFAULTS[tid]
 
 
 def test_project_default_members_cover_activated_owners(client):
-    """项目默认成员覆盖三个新学科的负责人，否则派发层硬过滤会拦下。"""
+    """项目默认成员覆盖各学科负责人，否则派发层硬过滤会拦下。"""
     from packages.shared.projects import DEFAULT_MEMBERS
 
     agent_ids = {a for a, _r in DEFAULT_MEMBERS}
-    assert {"agent:chip_sde", "agent:ai_ml", "agent:ai_eval"} <= agent_ids
+    assert {"agent:chip_sde", "agent:chip_hw", "agent:ai_ml",
+            "agent:ai_eval", "agent:phys_sim", "agent:chem_info"} <= agent_ids

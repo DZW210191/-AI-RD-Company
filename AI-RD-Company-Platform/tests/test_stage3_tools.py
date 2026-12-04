@@ -15,6 +15,14 @@ import pytest
 from tests.conftest import (AUDITOR, CEO, COMM, PM, REVIEWER, SERVICE, as_,
                             code_of, make_project, make_task)
 
+# 十个学科研究工具（12 登记册第二层）
+DISCIPLINE_TOOL_IDS = {
+    "tool_comm_sim", "tool_spice_pd", "tool_fixed_point_frontend",
+    "tool_eda_flow", "tool_retrieval_eval", "tool_ablation",
+    "tool_fem_solver", "tool_mol_property", "tool_scaffold_split",
+    "tool_evidence_tier",
+}
+
 
 # ---------- T01 登记完整 ----------
 
@@ -67,9 +75,19 @@ def test_t02_unregistered_tool_is_rejected(session):
 
 
 def test_t02_pending_tool_is_rejected(session):
-    """未接入的工具同样不得被调用。"""
+    """未接入的工具同样不得被调用。
+
+    十个学科工具的包已全部补齐，登记状态一律 available —— pending 的
+    情形只能由人工回落或版本升级产生，所以这里先造出 pending 再验拦截。
+    """
     from packages.adapters.tool_runtime import ToolRequest, execute_tool
     from packages.shared.errors import ApiError
+    from packages.shared.tool_registry import set_availability
+
+    set_availability(session, "tool_spice_pd", "pending",
+                     actor_id="service:tooladmin",
+                     gap_reason="SPICE 模型库未就位")
+    session.commit()
 
     with pytest.raises(ApiError) as exc:
         execute_tool(session, ToolRequest(tool_id="tool_spice_pd", params={}))
@@ -78,10 +96,18 @@ def test_t02_pending_tool_is_rejected(session):
 
 # ---------- T03 缺口非空 ----------
 
-def test_t03_pending_tools_have_concrete_gap_reason(client):
+def test_t03_pending_tools_have_concrete_gap_reason(client, session):
+    """pending 工具必须写明具体缺口，不得是占位语。"""
+    from packages.shared.tool_registry import set_availability
+
+    set_availability(session, "tool_spice_pd", "pending",
+                     actor_id="service:tooladmin",
+                     gap_reason="SPICE 模型库未就位")
+    session.commit()
+
     resp = client.get("/api/v1/tools", headers=as_(PM))
     pending = [i for i in resp.json()["items"] if i["availability"] == "pending"]
-    assert len(pending) == 6, "pending 工具应为 6 项，实际 %d" % len(pending)
+    assert pending, "应至少有一个 pending 工具"
     for item in pending:
         reason = (item["gap_reason"] or "").strip()
         assert reason, "%s 的 gap_reason 为空" % item["tool_id"]
@@ -92,21 +118,16 @@ def test_t03_pending_tools_have_concrete_gap_reason(client):
 
 
 def test_t03_discipline_tools_availability(client):
-    """学科类工具：DS-06 及已激活的 DS-02/DS-04/DS-05 为 available，
-    其余学科工具仍 pending。"""
+    """十个学科工具全部 available（工具包已补齐），且不得残留缺口说明。"""
     resp = client.get("/api/v1/tools", headers=as_(PM))
     items = resp.json()["items"]
-    activated = {"tool_comm_sim", "tool_fixed_point_frontend",
-                 "tool_retrieval_eval", "tool_ablation"}
-    for tid in activated:
-        hit = [i for i in items if i["tool_id"] == tid]
-        assert hit and hit[0]["availability"] == "available", \
-            "%s 应为 available" % tid
-    other_discipline = [i for i in items
-                        if i["tool_id"] not in activated
-                        and i["tool_id"].startswith("tool_")]
-    pending = [i for i in other_discipline if i["availability"] == "pending"]
-    assert len(pending) == 6
+    discipline = [i for i in items if i["tool_id"] in DISCIPLINE_TOOL_IDS]
+    assert len(discipline) == 10, "学科工具应为 10 项，实际 %d" % len(discipline)
+    for item in discipline:
+        assert item["availability"] == "available", \
+            "%s 应为 available" % item["tool_id"]
+        assert not (item["gap_reason"] or "").strip(), \
+            "%s 已可用却残留缺口说明" % item["tool_id"]
 
 
 # ---------- T04 待接入不可调度 ----------
@@ -117,6 +138,12 @@ def test_t04_pending_tool_cannot_be_dispatched(client, session):
     from packages.shared.scheduler import (dispatch_and_place, load_candidates,
                                            load_dispatch_task, dispatch,
                                            session_tools)
+    from packages.shared.tool_registry import set_availability
+
+    set_availability(session, "tool_spice_pd", "pending",
+                     actor_id="service:tooladmin",
+                     gap_reason="SPICE 模型库未就位")
+    session.commit()
 
     pid = make_project(client)
     t = make_task(client, pid, key="T-PENDING", required_tools=["tool_spice_pd"])
@@ -359,7 +386,8 @@ def test_sync_spec_availability_repairs_seed_drift(session):
     assert session.get(Tool, "tool_fixed_point_frontend").availability == "available"
 
 
-def test_sync_spec_availability_leaves_deliberate_downgrades_alone(session):
+def test_sync_spec_availability_leaves_deliberate_downgrades_alone(session,
+                                                                  monkeypatch):
     """人工回落或版本升级过的工具不得被规格覆盖。"""
     from packages.db.models import Tool
     from packages.shared.tool_registry import sync_spec_availability
@@ -374,7 +402,23 @@ def test_sync_spec_availability_leaves_deliberate_downgrades_alone(session):
     ids = [d["tool_id"] for d in out["diffs"]]
     assert "tool_fixed_point_frontend" not in ids
 
-    # 规格本身就是 pending 的工具（真缺前置条件）也不动
+    # 规格本身就是 pending 的工具（真缺前置条件）也不动。
+    # 登记册里已没有 pending 的规格，这里临时把一个规格改回 pending 来
+    # 覆盖这条分支 —— 「规格说 pending 就不对齐」是同步逻辑的硬约束。
+    import packages.db.tool_specs as tool_specs
+
+    real_get_spec = tool_specs.get_spec
+
+    def _patched(tool_id):
+        spec = real_get_spec(tool_id)
+        if tool_id == "tool_fem_solver" and spec is not None:
+            spec = dict(spec)
+            spec["availability"] = "pending"
+            spec["gap_reason"] = "求解器未锁定"
+        return spec
+
+    monkeypatch.setattr(tool_specs, "get_spec", _patched)
+
     tool2 = session.get(Tool, "tool_fem_solver")
     tool2.availability = "pending"
     tool2.revision = 1
@@ -527,15 +571,9 @@ def test_t13_first_order_only_covers_comm_sim(client, session):
 
 
 def test_t13_only_activated_disciplines_have_toolpack():
-    """有工具包的学科工具仅限已激活的四个学科。"""
+    """十个学科全部激活，工具包必须一包不少。"""
     from toolpacks.registry import load_toolpacks
 
-    activated = {"tool_comm_sim", "tool_fixed_point_frontend",
-                 "tool_retrieval_eval", "tool_ablation"}
     packs = load_toolpacks()
-    discipline_packs = [tid for tid in packs if tid not in activated]
-    assert not discipline_packs, \
-        "未激活学科不应有工具包，实际还有: %s" % discipline_packs
-    # 四个已激活学科的工具包必须齐备
-    assert activated <= set(packs), \
-        "已激活学科缺工具包: %s" % sorted(activated - set(packs))
+    missing = DISCIPLINE_TOOL_IDS - set(packs)
+    assert not missing, "已激活学科缺工具包: %s" % sorted(missing)

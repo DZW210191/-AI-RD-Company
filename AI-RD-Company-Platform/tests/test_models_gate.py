@@ -86,15 +86,17 @@ def test_nullability_matches_doc(tables):
 
 
 def test_seeded_discipline_activation():
-    """十学科中 DS-06 与 DS-02/DS-04/DS-05 已激活，其余 pending 且须写 gap_reason。"""
+    """十学科全部激活（工具包已补齐），缺口说明在未激活时必填、已激活时清空。"""
     from packages.db.seed import DISCIPLINES
 
     assert len(DISCIPLINES) == 10
     available = [d for d in DISCIPLINES if d[4] == "available"]
-    assert [d[0] for d in available] == ["DS-02", "DS-04", "DS-05", "DS-06"]
+    assert [d[0] for d in available] == ["DS-%02d" % i for i in range(1, 11)]
     for code, _name, _inst, _order, status, gap, _tools in DISCIPLINES:
         if status != "available":
             assert gap, "%s 未激活但缺 gap_reason" % code
+        else:
+            assert not gap, "%s 已激活不应残留缺口说明" % code
 
 
 def test_tool_registry_two_layers():

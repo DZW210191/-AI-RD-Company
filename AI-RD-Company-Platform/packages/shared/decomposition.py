@@ -114,6 +114,85 @@ TOOL_PARAM_DEFAULTS: dict[str, dict[str, Any]] = {
         "split_strategy": "stratified_kfold",
         "seed": 20260101,
     },
+    # 电源域阻抗与去耦：叠层、平面回流电感、去耦网络与负载模型。
+    # 缺省值取一组物理上自洽的叠层，扫描区间覆盖登记频段。
+    "tool_spice_pd": {
+        "stackup": [
+            {"layer": "signal", "thickness_m": 3.5e-05,
+             "dielectric_constant": 4.4},
+            {"layer": "plane", "thickness_m": 3.5e-05,
+             "dielectric_constant": 4.4},
+        ],
+        "package_ref": "builtin:package_model",
+        "decoupling": [
+            {"capacitance_f": 1.0e-06, "esl_h": 1.0e-9, "esr_ohm": 0.01},
+            {"capacitance_f": 2.2e-08, "esl_h": 4.0e-9, "esr_ohm": 0.02},
+        ],
+        "load_ref": "builtin:load_model",
+        "freq_range": {"start_hz": 1.0e4, "stop_hz": 1.0e9,
+                       "points": 240},
+        "connection_ohm": 0.005,
+        "length_m": 0.05,
+        "width_m": 0.002,
+        "plane_loop_inductance_h": 4.0e-10,
+        "loop_inductance_h": 1.5e-9,
+        "ripple_limit_v": 0.05,
+        "load": {"resistance_ohm": 3.0, "inductance_h": 1.2e-6},
+        "seed": 20260101,
+    },
+    # 综合布局布线：工艺角集合与综合策略。
+    "tool_eda_flow": {
+        "rtl_ref": "builtin:rtl_module",
+        "pdk_id": "builtin-pdk",
+        "pdk_version": "1.0",
+        "corners": ["ss_0p72v_125c", "tt_0p80v_25c", "ff_0p88v_m40c"],
+        "constraints_ref": "builtin:constraints",
+        "design": {"module": "counter", "width": 8},
+        "strategies": ["area", "timing"],
+        "seed": 20260101,
+    },
+    # 网格与时间步无关性数值求解：网格族、时间步族与求解器。
+    "tool_fem_solver": {
+        "problem": "poisson",
+        "mesh_family": ["coarse", "medium", "fine", "very_fine"],
+        "time_step_family": [0.2, 0.1, 0.05, 0.025],
+        "scheme": "finite_difference",
+        "solver": "direct",
+        "seed": 20260101,
+    },
+    # 分子性质预测：数据、折数、种子组、适用域阈值与分箱边界。
+    "tool_mol_property": {
+        "n_folds": 5,
+        "seeds": [20260101, 20260102, 20260103, 20260104, 20260105],
+        "tau": 0.55,
+        "bin_edges": [0.30, 0.45, 0.55, 0.65, 0.75, 0.85, 1.001],
+        "alpha": 0.01,
+        "kernel_power": 2,
+        "cluster_threshold": 0.45,
+        "seed": 20260101,
+    },
+    # 骨架留出交叉验证：折数、种子组、适用域阈值与候选阈值。
+    "tool_scaffold_split": {
+        "n_folds": 5,
+        "seeds": [20260101, 20260102, 20260103, 20260104, 20260105],
+        "tau": 0.55,
+        "bin_edges": [0.30, 0.45, 0.55, 0.65, 0.75, 0.85, 1.001],
+        "n_anchors": 5,
+        "min_similarity": 0.45,
+        "min_activity": 0.0,
+        "alpha": 0.01,
+        "seed": 20260101,
+    },
+    # 证据分层：一致性阈值与两位标注者身份。
+    #
+    # 文献集不设缺省 —— 登记册要求「已授权数据」，工具不代为假定
+    # 许可状态，缺省用内置合成演示集（工具内部区分）。
+    "tool_evidence_tier": {
+        "kappa_threshold": 0.60,
+        "annotator_a": "annotator_A",
+        "annotator_b": "annotator_B",
+        "seed": 20260101,
+    },
 }
 
 # 按输入 schema 生成的缺省值。只用于登记过专用缺省值的工具之外的场景。

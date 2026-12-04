@@ -284,6 +284,14 @@ def test_decomposition_skips_task_with_unregistered_tool(client, session):
     """所需工具未接入的任务不建 —— 建出来也永远排不上队。"""
     from packages.db.models import Task
     from packages.shared.decomposition import decompose_requirement
+    from packages.shared.tool_registry import set_availability
+
+    # 十个学科工具的包已补齐，一律 available；未接入的情形只能由
+    # 人工回落产生，所以这里先造出 pending 再验跳过。
+    set_availability(session, "tool_fem_solver", "pending",
+                     actor_id="service:tooladmin",
+                     gap_reason="求解器未锁定")
+    session.commit()
 
     _pid, rv_id = _setup(client, session)
     session.commit()

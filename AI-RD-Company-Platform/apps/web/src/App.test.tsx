@@ -98,7 +98,7 @@ function mockFetch(): void {
       if (url.includes("/tasks/task_a/runs")) return body({ items: [] });
       if (url.includes("/tasks/task_a")) return body(TASK_DETAIL);
       if (url.includes("/runs/")) return body({ items: [], partial: [] });
-      if (url.includes("/labs/")) return body({ lab_id: "lab_comm_sim" });
+      if (url.includes("/labs/")) return body({ lab_id: "lab_comm_theory" });
       return body({ items: [] });
     }),
   );

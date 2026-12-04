@@ -155,8 +155,10 @@ PROFILES = [
      ["tool_doc_render", "tool_file_store"], _ALL_LEVELS,
      ["model_default"], "available", 2, dict(_DEFAULT_WEIGHTS)),
     # 电子与芯片研究院
-    ("agent:chip_hw", {"circuit_design": 88, "spice_pd": 72, "doc_render": 55},
-     ["tool_spice_pd", "tool_doc_render"], _ALL_LEVELS,
+    ("agent:chip_hw", {"circuit_design": 88, "spice_pd": 72,
+                        "eda_flow": 86, "doc_render": 55},
+     ["tool_spice_pd", "tool_eda_flow", "tool_plot", "tool_doc_render"],
+     _ALL_LEVELS,
      ["model_default"], "available", 2, dict(_DEFAULT_WEIGHTS)),
     ("agent:chip_sde", {"spice_pd": 90, "fixed_point": 68, "doc_render": 55},
      ["tool_spice_pd", "tool_fixed_point_frontend", "tool_doc_render"],
@@ -169,13 +171,16 @@ PROFILES = [
      ["tool_ablation", "tool_retrieval_eval", "tool_doc_render"],
      _ALL_LEVELS, _ALL_MODELS, "available", 2, dict(_DEFAULT_WEIGHTS)),
     # 物理与计算科学研究院
-    ("agent:phys_sim", {"fem_solver": 88, "signal_analysis": 60, "doc_render": 55},
-     ["tool_fem_solver", "tool_doc_render"], _ALL_LEVELS,
+    ("agent:phys_sim", {"fem_solver": 88, "signal_analysis": 60,
+                         "doc_render": 55},
+     ["tool_fem_solver", "tool_plot", "tool_doc_render"], _ALL_LEVELS,
      _ALL_MODELS, "available", 2, dict(_DEFAULT_WEIGHTS)),
     # 化学与医药研究院
-    ("agent:chem_info", {"mol_property": 86, "scaffold_split": 80, "doc_render": 55},
-     ["tool_mol_property", "tool_scaffold_split", "tool_doc_render"],
-     _ALL_LEVELS, _ALL_MODELS, "available", 2, dict(_DEFAULT_WEIGHTS)),
+    ("agent:chem_info", {"mol_property": 86, "scaffold_split": 80,
+                          "evidence_tier": 82, "doc_render": 55},
+     ["tool_mol_property", "tool_scaffold_split", "tool_evidence_tier",
+      "tool_doc_render"],
+     _ALL_LEVELS, _ALL_MODELS, "available", 3, dict(_DEFAULT_WEIGHTS)),
     # 质量验证与交付
     ("agent:qa_test", {"independent_review": 75, "signal_analysis": 70, "doc_render": 60},
      ["tool_hash_verify", "tool_comm_sim", "tool_fixed_point_frontend",
@@ -224,26 +229,26 @@ MODEL_PROFILES = [
 
 # ---------- 十学科（09 登记） ----------
 DISCIPLINES = [
-    ("DS-01", "电子系统学", "电子与芯片研究院", 4, "pending",
-     "SPICE 模型库与叠层参数未就位", ["tool_spice_pd"]),
+    ("DS-01", "电子系统学", "电子与芯片研究院", 4, "available",
+     "", ["tool_spice_pd"]),
     ("DS-02", "电子信息工程", "电子与芯片研究院", 5, "available",
      "", ["tool_fixed_point_frontend"]),
-    ("DS-03", "集成电路设计与集成系统", "电子与芯片研究院", 3, "pending",
-     "PDK 版本未锁定，工艺角集合未定义", ["tool_eda_flow"]),
+    ("DS-03", "集成电路设计与集成系统", "电子与芯片研究院", 3, "available",
+     "", ["tool_eda_flow"]),
     ("DS-04", "信息工程", "信息通信与 AI 研究院", 6, "available",
      "", ["tool_retrieval_eval"]),
     ("DS-05", "人工智能", "信息通信与 AI 研究院", 2, "available",
      "", ["tool_ablation"]),
     ("DS-06", "通信工程", "信息通信与 AI 研究院", 1, "available",
      "", ["tool_comm_sim"]),
-    ("DS-07", "物理学", "物理与计算科学研究院", 7, "pending",
-     "具体物理问题尚未选定，求解器未锁定", ["tool_fem_solver"]),
-    ("DS-08", "化学", "化学与医药研究院", 9, "pending",
-     "性质预测模型未选定，量化数据许可待核", ["tool_mol_property"]),
-    ("DS-09", "药物化学", "化学与医药研究院", 8, "pending",
-     "数据集许可待核，结构合理性规则未定义", ["tool_scaffold_split"]),
-    ("DS-10", "医药学", "化学与医药研究院", 10, "pending",
-     "临床数据授权未取得，标注规则集未成文", ["tool_evidence_tier"]),
+    ("DS-07", "物理学", "物理与计算科学研究院", 7, "available",
+     "", ["tool_fem_solver"]),
+    ("DS-08", "化学", "化学与医药研究院", 9, "available",
+     "", ["tool_mol_property"]),
+    ("DS-09", "药物化学", "化学与医药研究院", 8, "available",
+     "", ["tool_scaffold_split"]),
+    ("DS-10", "医药学", "化学与医药研究院", 10, "available",
+     "", ["tool_evidence_tier"]),
 ]
 
 # ---------- 平台基础设施工具（12 第一层） ----------
@@ -411,15 +416,53 @@ def _stable_digest(text: str) -> str:
 
 
 def _seed_labs(session: Session) -> None:
+    # lab_id 与 12 登记册第五章「工具与实验室能力的映射」表一致。
     labs = [
-        ("lab_comm", "通信实验室", "DS-06", "available", "", "agent:comm"),
-        ("lab_fixed_point", "定点前端实验室", "DS-02", "available", "",
+        ("lab_comm_theory", "通信理论实验室", "DS-06", "available", "",
+         "agent:comm"),
+        ("lab_dsp_frontend", "定点前端实验室", "DS-02", "available", "",
          "agent:chip_sde"),
-        ("lab_retrieval", "检索评估实验室", "DS-04", "available", "",
+        ("lab_info_science", "信息科学实验室", "DS-04", "available", "",
          "agent:ai_eval"),
-        ("lab_ablation", "消融评估实验室", "DS-05", "available", "",
+        ("lab_ai_eval", "消融评估实验室", "DS-05", "available", "",
          "agent:ai_ml"),
+        ("lab_pdn", "电源域实验室", "DS-01", "available", "",
+         "agent:chip_sde"),
+        ("lab_ic_flow", "综合布局布线实验室", "DS-03", "available", "",
+         "agent:chip_hw"),
+        ("lab_numerics", "数值求解实验室", "DS-07", "available", "",
+         "agent:phys_sim"),
+        ("lab_chem_domain", "性质预测实验室", "DS-08", "available", "",
+         "agent:chem_info"),
+        ("lab_medchem", "骨架跃迁实验室", "DS-09", "available", "",
+         "agent:chem_info"),
+        ("lab_medicine", "证据分层实验室", "DS-10", "available", "",
+         "agent:chem_info"),
     ]
+    # 存量库对齐：lab.discipline_code 上有唯一约束，lab_id 改名会让旧行
+    # 占住学科编号。旧行连同它的能力登记与接入状态一并删除再按登记册
+    # 标识重建 —— 直接改主键会撞上 SQLite 的外键约束（子行指向旧 id）。
+    for lab_id, name, disc, status, gap, owner in labs:
+        if session.get(Lab, lab_id) is not None:
+            continue
+        stale = (session.query(Lab)
+                 .filter(Lab.discipline_code == disc)
+                 .one_or_none())
+        if stale is None:
+            continue
+        old_id = stale.lab_id
+        for cap in (session.query(LabCapability)
+                    .filter(LabCapability.lab_id == old_id)
+                    .all()):
+            session.delete(cap)
+        for av in (session.query(CapabilityAvailability)
+                   .filter(CapabilityAvailability.subject_type == "lab",
+                           CapabilityAvailability.subject_id == old_id)
+                   .all()):
+            session.delete(av)
+        session.delete(stale)
+        session.flush()
+
     for lab_id, name, disc, status, gap, owner in labs:
         if session.get(Lab, lab_id) is None:
             session.add(Lab(
@@ -427,7 +470,7 @@ def _seed_labs(session: Session) -> None:
                 gap_reason=gap, owner_agent_id=owner, created_at=NOW))
 
     caps = [
-        ("labcap_comm", "lab_comm", "DS-06",
+        ("labcap_comm", "lab_comm_theory", "DS-06",
          "数字通信链路在加性高斯白噪声下的误码与链路性能",
          {"modulations": ["BPSK"], "snr_db": "数组", "n_samples": "整数",
           "seed": "整数", "noise_model": "枚举", "rng_algorithm": "枚举"},
@@ -435,7 +478,7 @@ def _seed_labs(session: Session) -> None:
           "curves": "PNG", "params": "JSON"},
          "参考信号 L1 逐位一致；误码率 L2 统计一致；曲线对比 L3 区间包含",
          ["tool_comm_sim"], "available", ""),
-        ("labcap_fixed_point", "lab_fixed_point", "DS-02",
+        ("labcap_fixed_point", "lab_dsp_frontend", "DS-02",
          "多速率采集前端的各级误差贡献、有效带宽与信噪比损失",
          {"stages": "数组", "bit_width": "整数", "scaling_scheme": "枚举",
           "test_signal": "枚举", "n_samples": "整数", "seed": "整数"},
@@ -443,8 +486,8 @@ def _seed_labs(session: Session) -> None:
           "config": "JSON"},
          "误差贡献之和与总误差闭合；量化噪声与 ENBW 与解析式在容差内一致；"
          "定点模型与目标位宽一致",
-         ["tool_fixed_point_frontend"], "available", ""),
-        ("labcap_retrieval", "lab_retrieval", "DS-04",
+         ["tool_fixed_point_frontend", "tool_plot"], "available", ""),
+        ("labcap_retrieval", "lab_info_science", "DS-04",
          "混合检索链路的召回、抽取覆盖与引用可核验率",
          {"corpus_refs": "数组", "annotation_ref": "字符串", "split": "枚举",
           "top_k": "整数", "seed": "整数"},
@@ -453,7 +496,7 @@ def _seed_labs(session: Session) -> None:
          "留出集不进入索引；指标与独立复算一致；引用逐条抽检一致；"
          "失败分类计数闭合",
          ["tool_retrieval_eval"], "available", ""),
-        ("labcap_ablation", "lab_ablation", "DS-05",
+        ("labcap_ablation", "lab_ai_eval", "DS-05",
          "特征组与模型族的边际贡献、效应量与显著性",
          {"dataset_ref": "字符串", "feature_groups": "数组",
           "model_families": "数组", "n_folds": "整数", "n_seeds": "整数",
@@ -462,7 +505,62 @@ def _seed_labs(session: Session) -> None:
           "effect_sizes": "CSV", "config": "YAML"},
          "多折交叉验证加多种子重复；效应量与显著性同时报告；"
          "数据版本与结果绑定；划分无泄漏",
-         ["tool_ablation"], "available", ""),
+         ["tool_ablation", "tool_plot"], "available", ""),
+        ("labcap_pdn", "lab_pdn", "DS-01",
+         "电源分配网络的阻抗曲线、去耦容值区间与眼图裕量影响",
+         {"stackup": "对象", "package_ref": "字符串", "decoupling": "数组",
+          "load_ref": "字符串", "freq_range": "对象", "seed": "整数"},
+         {"impedance_curve": "CSV", "eye_margin": "CSV",
+          "sensitivity_rank": "CSV", "report": "DOCX"},
+         "输入模型自洽；扫描区间覆盖登记频段；与 RC 去耦解析解在登记容差内"
+         "一致；参数扫描的单调性检查通过",
+         ["tool_spice_pd", "tool_plot"], "available", ""),
+        ("labcap_ic_flow", "lab_ic_flow", "DS-03",
+         "多工艺角下综合与布局布线的面积-时序帕累托前沿与关键路径",
+         {"rtl_ref": "字符串", "pdk_id": "字符串", "pdk_version": "字符串",
+          "corners": "数组", "constraints_ref": "字符串", "seed": "整数"},
+         {"pareto_frontier": "CSV", "timing_report": "文本",
+          "power_report": "文本", "rtl_out": "文件"},
+         "综合报告与布局布线结果一致；时序违例数与报告相符；"
+         "同一 PDK 版本下 L1 复现",
+         ["tool_eda_flow"], "available", ""),
+        ("labcap_numerics", "lab_numerics", "DS-07",
+         "网格与时间步无关性下的收敛阶、关键量稳定性与场分布",
+         {"problem": "枚举", "mesh_ref": "字符串", "grid_levels": "数组",
+          "time_steps": "数组", "seed": "整数"},
+         {"convergence_study": "CSV", "mesh_scan": "CSV",
+          "field_distribution": "CSV", "report": "DOCX"},
+         "观测收敛阶与理论阶一致；加密后关键量变化低于登记阈值；"
+         "解析解对照在容差内；高阶算法须确认数值稳定性区间",
+         ["tool_fem_solver", "tool_plot"], "available", ""),
+        ("labcap_chem_domain", "lab_chem_domain", "DS-08",
+         "分子性质预测的误差分布、适用域边界与模型权重绑定",
+         {"dataset": "对象", "model_ref": "字符串", "n_folds": "整数",
+          "n_seeds": "整数", "tau": "浮点", "seed": "整数"},
+         {"error_distribution": "CSV", "binned_stats": "CSV",
+          "domain_plot": "PNG", "config": "JSON"},
+         "按结构相似度分箱后的误差单调趋势可复核；适用域内外的误差差异"
+         "显著且可重复；模型权重哈希与配置绑定",
+         ["tool_mol_property"], "available", ""),
+        ("labcap_medchem", "lab_medchem", "DS-09",
+         "骨架跃迁候选的筛选、评分与外推失效刻画",
+         {"dataset": "对象", "n_folds": "整数", "n_seeds": "整数",
+          "tau": "浮点", "n_anchors": "整数", "seed": "整数"},
+         {"scaffold_cv": "CSV", "transition_candidates": "CSV",
+          "applicability": "CSV", "report": "DOCX"},
+         "按骨架留出交叉验证；候选集经结构合理性规则过滤；"
+         "结论中区分预测与待验证",
+         ["tool_scaffold_split", "tool_mol_property"], "available", ""),
+        ("labcap_medicine", "lab_medicine", "DS-10",
+         "临床证据的等级分层、跨层级冲突比例与薄弱环节",
+         {"literature_refs": "数组", "tier_ruleset": "字符串",
+          "dual_annotators": "数组", "kappa_threshold": "浮点",
+          "conflicts": "数组"},
+         {"tier_stats": "CSV", "conflicts": "CSV", "kappa": "对象",
+          "guideline": "DOCX"},
+         "双人独立标注一致性以 Kappa 报告并达登记阈值；证据等级判定有"
+         "明确规则可复核；冲突方向可追溯到具体文献",
+         ["tool_evidence_tier"], "available", ""),
     ]
     for cid, lab_id, disc, q, ins, outs, ver, tools, avail, gap in caps:
         if session.get(LabCapability, cid) is None:
@@ -472,7 +570,7 @@ def _seed_labs(session: Session) -> None:
                 linked_tool_ids=tools, availability=avail, gap_reason=gap,
                 created_at=NOW))
 
-    # 接入状态登记：十个学科工具中仅 DS-06 的 tool_comm_sim 为 available
+    # 接入状态登记：十个学科工具全部 available（工具包已补齐，见 toolpacks/）
     for tool_id, name, layer, disc, owner, avail, gap in PLATFORM_TOOLS:
         _seed_availability(session, "tool", tool_id, avail, gap)
     for tool_id, name, disc, owner, avail, gap in DISCIPLINE_TOOLS:

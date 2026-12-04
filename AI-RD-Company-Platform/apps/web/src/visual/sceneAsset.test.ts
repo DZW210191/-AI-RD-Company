@@ -102,13 +102,12 @@ describe("学科能力位（V11）", () => {
     ]);
   });
 
-  it("仅通信工程为可用，其余待接入并附缺口说明", () => {
+  it("十个学科均已接入，无残留缺口说明", () => {
     const avail = all.filter((r) => r.availability === "available");
-    expect(avail).toHaveLength(1);
-    expect(avail[0]?.discipline_code).toBe("DS-06");
+    expect(avail).toHaveLength(10);
     for (const r of all) {
-      if (r.availability === "available") continue;
-      expect((r.gap_reason ?? "").length).toBeGreaterThan(0);
+      expect(r.availability).toBe("available");
+      expect((r.gap_reason ?? "").trim()).toBe("");
     }
   });
 });
