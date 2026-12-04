@@ -1,0 +1,34 @@
+{
+  "tool_id": "tool_mol_property",
+  "version": "1.0.0",
+  "entry": "toolpacks.mol_property.main",
+  "cli": "toolpacks/mol_property/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "error_by_bin.csv",
+    "applicability.csv",
+    "predictions.csv",
+    "domain_plot.png",
+    "trend_plot.png",
+    "report.docx",
+    "data_and_config.json",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "error_by_bin.csv", "type": "csv", "title": "分箱误差统计", "media_type": "text/csv", "role": "evidence"},
+    {"file": "applicability.csv", "type": "csv", "title": "适用域逐样本明细", "media_type": "text/csv", "role": "evidence"},
+    {"file": "predictions.csv", "type": "csv", "title": "逐样本预测明细", "media_type": "text/csv", "role": "evidence"},
+    {"file": "domain_plot.png", "type": "png", "title": "误差分布与适用域图", "media_type": "image/png", "role": "output"},
+    {"file": "trend_plot.png", "type": "png", "title": "分箱误差趋势图", "media_type": "image/png", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "data_and_config.json", "type": "json", "title": "数据与配置说明", "media_type": "application/json", "role": "output"},
+    {"file": "config.json", "type": "json", "title": "参数与判定结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

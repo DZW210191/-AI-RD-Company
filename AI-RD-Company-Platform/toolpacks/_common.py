@@ -47,6 +47,75 @@ def write_json(path: str, payload: Any) -> None:
         json.dump(payload, fh, ensure_ascii=False, indent=2, sort_keys=True)
 
 
+def write_docx(path: str, title: str,
+               sections: list[tuple[str, list[str]]]) -> None:
+    """写 DOCX 报告。sections 是 (小节标题, 段落列表) 的序列。
+
+    DOCX 是登记册要求的报告产物类型（工具规格里 outputs 写着 DOCX），
+    不能拿 Markdown 顶替 —— 交付时按媒体类型校验，扩展名与内容必须
+    一致。
+
+    依赖 python-docx。平台本身的交付包 README 生成已经依赖它，
+    工具进程与平台进程用的是同一个解释器，装不上就是平台装不上。
+    """
+    import docx
+    from docx.shared import Pt
+
+    doc = docx.Document()
+    style = doc.styles["Normal"]
+    style.font.name = "微软雅黑"
+    style.font.size = Pt(10.5)
+
+    heading = doc.add_heading(title, level=0)
+    for section_title, lines in sections:
+        doc.add_heading(section_title, level=1)
+        for line in lines:
+            doc.add_paragraph(line)
+    doc.save(path)
+
+
+def use_cjk_font() -> None:
+    """让 matplotlib 的默认字体能显示中文。
+
+    登记册要求出 PNG 图。图里的中文标题若是方块，图就等于废掉了。
+    平台环境是 Windows，微软雅黑基本都在；找不到就退回 DejaVu Sans，
+    中文会变方块但不会崩。
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib import font_manager, rcParams
+
+    for candidate in ("Microsoft YaHei", "SimHei", "Noto Sans CJK SC",
+                      "WenQuanYi Micro Hei", "Source Han Sans SC"):
+        try:
+            path = font_manager.findfont(candidate, fallback_to_default=False)
+        except Exception:
+            continue
+        if path:
+            rcParams["font.sans-serif"] = [candidate]
+            rcParams["axes.unicode_minus"] = False
+            return
+    rcParams["axes.unicode_minus"] = False
+
+
+def write_png(path: str, draw) -> None:
+    """写 PNG。draw 接收一个 matplotlib 的 Axes，负责画。
+
+    依赖 matplotlib。登记册把 PNG 列为产出产物类型，工具规格里也
+    写着 —— 图不是装饰，缺了图交付物就不完整。
+    """
+    import matplotlib.pyplot as plt
+
+    use_cjk_font()
+    fig, ax = plt.subplots(figsize=(9, 5.5), dpi=140)
+    try:
+        draw(ax)
+        fig.tight_layout()
+        fig.savefig(path, format="png")
+    finally:
+        plt.close(fig)
+
+
 def judge_ratio(criterion: str, level: str, measured: float, expected: float,
                 *, relative: float = DEFAULT_RELATIVE,
                 abs_floor: float = DEFAULT_ABS_FLOOR,
@@ -58,6 +127,9 @@ def judge_ratio(criterion: str, level: str, measured: float, expected: float,
     mode="abs"：|measured - expected| ≤ 容差（实测与期望一致）。
     mode="upper"：measured ≤ expected + 容差（实测不得超过期望，容差给
                   边界留余量）。
+    mode="lower"：measured ≥ expected - 容差（实测不得低于期望下界，容差
+                  给边界留余量）。用于「差异须显著」「一致性须达阈值」
+                  这类下限型判据 —— 它们的期望值不是 1，是登记阈值本身。
 
     容差取 max(abs_floor, relative * |expected|)。expected 为 0 时
     relative 项为 0，容差完全由 abs_floor 决定 —— 相对容差乘以 0 没有
@@ -73,6 +145,8 @@ def judge_ratio(criterion: str, level: str, measured: float, expected: float,
 
     if mode == "upper":
         ok = measured <= expected + tolerance
+    elif mode == "lower":
+        ok = measured >= expected - tolerance
     else:
         ok = abs(delta) <= tolerance
 

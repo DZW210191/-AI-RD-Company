@@ -1,0 +1,34 @@
+{
+  "tool_id": "tool_fem_solver",
+  "version": "1.0.0",
+  "entry": "toolpacks.fem_solver.main",
+  "cli": "toolpacks/fem_solver/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "convergence.csv",
+    "mesh_scan.csv",
+    "field.csv",
+    "solver_src.py",
+    "field.png",
+    "convergence.png",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "convergence.csv", "type": "csv", "title": "收敛研究", "media_type": "text/csv", "role": "evidence"},
+    {"file": "mesh_scan.csv", "type": "csv", "title": "网格与时间步扫描结果", "media_type": "text/csv", "role": "evidence"},
+    {"file": "field.csv", "type": "csv", "title": "场分布数据", "media_type": "text/csv", "role": "output"},
+    {"file": "solver_src.py", "type": "py", "title": "求解器源码", "media_type": "text/x-python", "role": "output"},
+    {"file": "field.png", "type": "png", "title": "场分布图", "media_type": "image/png", "role": "output"},
+    {"file": "convergence.png", "type": "png", "title": "收敛研究图", "media_type": "image/png", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "参数与判定结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

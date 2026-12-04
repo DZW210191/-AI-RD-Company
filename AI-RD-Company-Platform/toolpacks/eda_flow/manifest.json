@@ -1,0 +1,40 @@
+{
+  "tool_id": "tool_eda_flow",
+  "version": "1.0.0",
+  "entry": "toolpacks.eda_flow.main",
+  "cli": "toolpacks/eda_flow/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "pareto_frontier.csv",
+    "corner_results.csv",
+    "path_timing.csv",
+    "timing_report.txt",
+    "power_report.txt",
+    "rtl_out.v",
+    "constraints.sdc",
+    "pareto_frontier.png",
+    "corner_report.png",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "pareto_frontier.csv", "type": "csv", "title": "帕累托前沿", "media_type": "text/csv", "role": "output"},
+    {"file": "corner_results.csv", "type": "csv", "title": "各工艺角时序与功耗", "media_type": "text/csv", "role": "output"},
+    {"file": "path_timing.csv", "type": "csv", "title": "关键路径明细", "media_type": "text/csv", "role": "evidence"},
+    {"file": "timing_report.txt", "type": "txt", "title": "时序报告", "media_type": "text/plain", "role": "output"},
+    {"file": "power_report.txt", "type": "txt", "title": "功耗报告", "media_type": "text/plain", "role": "output"},
+    {"file": "rtl_out.v", "type": "v", "title": "RTL 源码", "media_type": "text/plain", "role": "output"},
+    {"file": "constraints.sdc", "type": "sdc", "title": "时序约束文件", "media_type": "text/plain", "role": "output"},
+    {"file": "pareto_frontier.png", "type": "png", "title": "帕累托前沿图", "media_type": "image/png", "role": "output"},
+    {"file": "corner_report.png", "type": "png", "title": "各工艺角时序与功耗报告图", "media_type": "image/png", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "分析参数与结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "tool_id": "tool_spice_pd",
+  "version": "1.0.0",
+  "entry": "toolpacks.spice_pd.main",
+  "cli": "toolpacks/spice_pd/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "impedance_curve.csv",
+    "eye_margin.csv",
+    "sensitivity_rank.csv",
+    "loop_sweep.csv",
+    "capacitance_sweep.csv",
+    "impedance_curve.png",
+    "eye_margin.png",
+    "system_diagram.svg",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "impedance_curve.csv", "type": "csv", "title": "电源域阻抗曲线", "media_type": "text/csv", "role": "output"},
+    {"file": "eye_margin.csv", "type": "csv", "title": "眼图裕量与纹波", "media_type": "text/csv", "role": "output"},
+    {"file": "sensitivity_rank.csv", "type": "csv", "title": "去耦灵敏度排序", "media_type": "text/csv", "role": "output"},
+    {"file": "loop_sweep.csv", "type": "csv", "title": "平面回路电感扫描", "media_type": "text/csv", "role": "evidence"},
+    {"file": "capacitance_sweep.csv", "type": "csv", "title": "去耦容值区间扫描", "media_type": "text/csv", "role": "output"},
+    {"file": "impedance_curve.png", "type": "png", "title": "阻抗曲线图", "media_type": "image/png", "role": "output"},
+    {"file": "eye_margin.png", "type": "png", "title": "眼图与纹波图", "media_type": "image/png", "role": "output"},
+    {"file": "system_diagram.svg", "type": "svg", "title": "电源域等效系统图", "media_type": "image/svg+xml", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "电源域分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "分析参数与结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}
