@@ -115,7 +115,8 @@ def cmd_sync_spec(args) -> int:
 
     with session_scope() as s:
         out = sync_spec_availability(s, actor_id=ACTOR, apply=args.apply)
-    _dump({"applied": out["applied"], "diffs": out["diffs"]})
+    _dump({"applied": out["applied"], "diffs": out["diffs"],
+           "schema_applied": out.get("schema_applied", 0)})
     return 0
 
 

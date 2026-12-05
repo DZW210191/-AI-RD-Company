@@ -134,8 +134,8 @@ def test_spice_real_run_outputs(spice_run):
     _assert_outputs(spice_run["dir"], [
         "impedance_curve.csv", "eye_margin.csv", "sensitivity_rank.csv",
         "loop_sweep.csv", "capacitance_sweep.csv", "impedance_curve.png",
-        "eye_margin.png", "system_diagram.svg", "report.docx",
-        "config.json", "validation.json",
+        "eye_margin.png", "system_diagram.svg", "report.md", "report.docx",
+        "model.json", "run.log", "config.json", "validation.json",
     ])
     assert spice_run["exit_code"] == 0
     assert all(r["status"] == "passed" for r in spice_run["results"])
@@ -227,6 +227,388 @@ def test_spice_rejects_too_few_freq_points():
     with pytest.raises(ValueError):
         simulate.validate_freq_range(
             {"f_min": 1e5, "f_max": 1e9, "points": 4}, 1024)
+
+
+# ---------- 归一化层：工程口径 → 工具内部口径 ----------
+
+def _engineering_params() -> dict:
+    """一份工程口径的电源域参数（单位是 mm / nH / uF / MHz）。"""
+    return {
+        "stackup": {
+            "board_outline_mm": [100, 80],
+            "layers": [
+                {"name": "L1", "type": "copper", "thickness_um": 35},
+                {"name": "D1", "type": "dielectric", "thickness_mm": 0.2,
+                 "eps_r": 4.5, "tan_d": 0.02},
+                {"name": "L3", "type": "copper", "thickness_um": 35},
+                {"name": "D2", "type": "dielectric", "thickness_mm": 0.2,
+                 "eps_r": 4.5, "tan_d": 0.02},
+                {"name": "L5", "type": "copper", "thickness_um": 35},
+            ],
+            "vias": [{"type": "power_plane_via", "x": 5, "y": 5,
+                      "diameter_mm": 0.3}],
+            "traces": [{"layer": "L3", "width_mm": 0.5,
+                        "points": [{"x": 30, "y": 40}, {"x": 50, "y": 38}]}],
+            "ports": {
+                "excitation": {"name": "VRM_PORT", "via_xy": [10, 10],
+                               "via_diameter_mm": 0.6,
+                               "pad_diameter_mm": 1.2,
+                               "antipad_diameter_mm": 1.6},
+                "observation": {"name": "PDN_PORT", "via_xy": [50, 40],
+                                "via_diameter_mm": 0.6,
+                                "pad_diameter_mm": 1.2,
+                                "antipad_diameter_mm": 1.6},
+            },
+            "vrm_source": {"model": "series_rl", "series_r_ohm": 0.5,
+                           "series_l_nH": 2.2},
+        },
+        "decoupling": [
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 47, "y": 38},
+            {"type": "inductor", "value_nH": 100},
+        ],
+        "load_ref": "selfbuilt://pdn_load_default_v1",
+        "freq_range": {"fmin_hz": 1e7, "fmax_hz": 2e9, "num_points": 200,
+                       "spacing": "log"},
+        "connection_ohm": 0.005,
+        "ripple_limit_v": 0.05,
+        "target_impedance": {"r_target_ohm": 0.05, "value_uF": 10},
+    }
+
+
+def test_normalize_converts_engineering_units():
+    """工程口径的 mm / nH / uF / Hz 必须换算到工具内部口径。
+
+    这条防的是单位后缀没被识别时把 2.2 nH 当成 2.2 H —— 差九个
+    数量级且不报错，结论全错但校验判据照样通过。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_engineering_params())
+
+    assert out["vrm_series_l_h"] == pytest.approx(2.2e-9)
+    assert out["vrm_series_r_ohm"] == pytest.approx(0.5)
+    assert out["freq_range"]["f_min"] == pytest.approx(1e7)
+    assert out["freq_range"]["f_max"] == pytest.approx(2e9)
+    assert out["freq_range"]["points"] == 200
+    # 介质层 0.2 mm 两层，铜层 35 um 三层。
+    assert out["media_total_thickness_m"] == pytest.approx(4e-4)
+    assert out["copper_thickness_um"] == pytest.approx(105)
+    # 铜层从介质叠层里剔出，只剩两层介质。
+    assert len(out["stackup"]["layers"]) == 2
+    # 目标阻抗：Rtarget 50 mΩ，C 10 uF。
+    assert out["target_r_ohm"] == pytest.approx(0.05)
+    assert out["target_c_f"] == pytest.approx(10e-6)
+
+
+def test_normalize_resolves_selfbuilt_load_reference():
+    """`selfbuilt://` 引用必须解析成可用的负载，不能原样透传。
+
+    原样透传时工具看到的是「不是对象」，电流取 0，失败原因落在
+    工具上，看不出是引用没解析。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_engineering_params())
+
+    assert out["load"]["model"] == "current_source"
+    assert out["load"]["current_a"] == pytest.approx(
+        normalize.DEFAULT_LOAD_CURRENT_A)
+    assert out["load"]["current_a"] > 0
+
+
+def test_normalize_explicit_load_overrides_reference():
+    """显式给了 load 时以显式为准，引用退居其次。"""
+    from toolpacks.spice_pd import normalize
+
+    params = _engineering_params()
+    params["load"] = {"model": "current_source", "current_a": 3.5}
+    out = normalize.normalize_params(params)
+
+    assert out["load"]["current_a"] == pytest.approx(3.5)
+
+
+def test_normalize_separates_vrm_outlet_inductors_from_caps():
+    """VRM 出口的电感是路径串联件，不能混进并联去耦支路。
+
+    混进去会让去耦网络凭空多出一条电感支路，峰值与抗谐振位置都跟着
+    跑偏 —— 而所有校验判据仍然会通过。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_engineering_params())
+
+    assert len(out["decoupling"]["caps"]) == 1
+    assert out["decoupling"]["caps"][0]["capacitance_f"] == pytest.approx(10e-6)
+    assert out["decoupling"]["caps"][0]["esr_ohm"] == pytest.approx(0.02)
+    assert out["decoupling"]["caps"][0]["esl_h"] == pytest.approx(0.5e-9)
+    assert out["decoupling"]["series_inductance_h"] == pytest.approx(100e-9)
+
+
+def test_normalize_empty_decoupling_is_allowed():
+    """去耦网络为空是合法输入 —— 「去耦前基线」就靠它。"""
+    from toolpacks.spice_pd import normalize
+
+    params = _engineering_params()
+    params["decoupling"] = []
+    out = normalize.normalize_params(params)
+
+    assert out["decoupling"]["caps"] == []
+
+
+def test_normalize_geometry_to_meters():
+    """mm 口径的板框与坐标必须换算成米。"""
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_engineering_params())
+
+    assert out["width_m"] == pytest.approx(0.1)
+    assert out["length_m"] == pytest.approx(0.08)
+    assert out["excitation_xy_m"] == pytest.approx([0.01, 0.01])
+    assert out["observation_xy_m"] == pytest.approx([0.05, 0.04])
+    assert out["port_via_diameter_m"] == pytest.approx(0.6e-3)
+    assert out["port_pad_diameter_m"] == pytest.approx(1.2e-3)
+    assert out["port_antipad_diameter_m"] == pytest.approx(1.6e-3)
+
+
+def test_normalize_frequency_suffix_is_case_insensitive():
+    """MHz / mHz 这类大小写混写的后缀也要认。"""
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_freq_range(
+        {"f_min_MHz": 10, "f_max_MHz": 2000, "points": 200})
+
+    assert out["f_min"] == pytest.approx(1e7)
+    assert out["f_max"] == pytest.approx(2e9)
+
+
+# ---------- 归一化层：模型原样给的工程口径（裸 value / quantity / 几何） ----------
+
+def _model_native_params() -> dict:
+    """模型在任务里原样给出的参数形态。
+
+    与 `_engineering_params()` 不同，这一份是**模型自己写的**：裸
+    `value`（已是 SI）、`quantity` 批次展开、`ground_vias.coordinates_mm`、
+    `vrm_connection_via.coordinate_mm`、`l3_traces`、`ports.*.coordinate_mm`。
+    这一形态此前会让归一化层认不出容值，工具直接 exit 1。
+    """
+    return {
+        "stackup": {
+            "board_size_m": [0.1, 0.08],
+            "layers": [
+                {"name": "L1", "type": "copper", "role": "ground",
+                 "thickness_m": 3.5e-05},
+                {"name": "L2", "type": "dielectric", "material": "FR4",
+                 "thickness_m": 0.0002, "dk": 4.5, "df": 0.02},
+                {"name": "L3", "type": "copper", "role": "power",
+                 "thickness_m": 3.5e-05},
+                {"name": "L4", "type": "dielectric", "material": "FR4",
+                 "thickness_m": 0.0002, "dk": 4.5, "df": 0.02},
+                {"name": "L5", "type": "copper", "role": "ground",
+                 "thickness_m": 3.5e-05},
+            ],
+            "ground_vias": {
+                "diameter_m": 0.0003,
+                "coordinates_mm": [[5, 5], [5, 40], [5, 75], [45, 5],
+                                   [45, 75], [95, 5], [95, 40], [95, 75],
+                                   [50, 35], [50, 40], [50, 45], [30, 40]],
+            },
+            "vrm_connection_via": {"coordinate_mm": [10, 10],
+                                   "diameter_m": 0.0003},
+            "l3_traces": [
+                {"width_m": 0.0005, "start_mm": [30, 40],
+                 "end_mm": [50, 38], "layer": "L3"},
+                {"width_m": 0.0005, "start_mm": [50, 35],
+                 "end_mm": [48, 40], "layer": "L3"},
+            ],
+            "ports": {
+                "excitation": {"name": "VRM_PORT", "coordinate_mm": [10, 10]},
+                "observation": {"name": "CHIP_PORT", "coordinate_mm": [50, 40]},
+                "via_diameter_m": 0.0006,
+                "pad_diameter_m": 0.0012,
+                "antipad_diameter_m": 0.0016,
+            },
+            "vrm_source": {
+                "type": "ideal_voltage_source_series_rl",
+                "series_resistance_ohm": 0.5,
+                "series_leakage_inductance_h": 2.2e-09,
+            },
+        },
+        "decoupling": [
+            {"type": "inductor", "value": 1e-07, "quantity": 2,
+             "location": "VRM出口"},
+            {"type": "capacitor", "value": 1e-05, "esr_ohm": 0.02,
+             "esl_h": 5e-10, "quantity": 4, "coordinate_mm": [47, 38]},
+        ],
+        "load_ref": "selfbuilt://pdn_load_default_v1",
+        "freq_range": {"f_min": 1e7, "f_max": 2e9, "points": 200},
+        "connection_ohm": 0.005,
+        "ripple_limit_v": 0.05,
+        "target_impedance": {"r_target_ohm": 0.05, "value_uF": 10},
+    }
+
+
+def test_normalize_bare_value_uses_magnitude_to_pick_unit():
+    """裸 `value` 按量级判读单位。
+
+    模型给 `value: 1e-05` 就是 10 uF（已是 SI），给 `value: 10` 就是
+    10 uF（工程习惯）。两种写法都出现在模型输出里，认不出来就会
+    「容值非法」直接 exit 1。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_model_native_params())
+    caps = out["decoupling"]["caps"]
+
+    # 4 颗 10uF 被 quantity 展开成 4 条并联支路。
+    assert len(caps) == 4
+    for cap in caps:
+        assert cap["capacitance_f"] == pytest.approx(10e-6)
+        assert cap["esr_ohm"] == pytest.approx(0.02)
+        assert cap["esl_h"] == pytest.approx(0.5e-9)
+
+
+def test_normalize_bare_value_engineering_magnitude():
+    """裸 `value: 10`（电容）与 `value: 100`（电感）按工程习惯单位读。"""
+    from toolpacks.spice_pd import normalize
+
+    assert normalize.normalize_value_with_unit({"value": 10}, "capacitor") \
+        == pytest.approx(10e-6)
+    assert normalize.normalize_value_with_unit({"value": 100}, "inductor") \
+        == pytest.approx(100e-9)
+    # 电容落在合理 SI 区间内时按 SI 读。
+    assert normalize.normalize_value_with_unit({"value": 1e-05}, "capacitor") \
+        == pytest.approx(1e-5)
+
+
+def test_normalize_explicit_unit_field_wins_over_magnitude():
+    """显式给了 `unit` 就按它走，不猜。"""
+    from toolpacks.spice_pd import normalize
+
+    assert normalize.normalize_value_with_unit(
+        {"value": 10, "unit": "uF"}, "capacitor") == pytest.approx(10e-6)
+    assert normalize.normalize_value_with_unit(
+        {"value": 10, "unit": "nF"}, "capacitor") == pytest.approx(10e-9)
+
+
+def test_normalize_quantity_expands_caps_to_parallel_branches():
+    """电容的 quantity 是**并联**颗数，每颗一条支路。
+
+    串并搞错的话抗谐振位置会整个跑掉 —— 而所有校验判据仍然会通过。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_model_native_params())
+    caps = out["decoupling"]["caps"]
+
+    assert len(caps) == 4
+    assert [c["name"] for c in caps] == ["C2#1", "C2#2", "C2#3", "C2#4"]
+    # 四条支路规格完全相同 —— 真是并联，不是串联累加。
+    assert len({round(c["capacitance_f"], 18) for c in caps}) == 1
+
+
+def test_normalize_quantity_of_inductor_is_series_multiplication():
+    """电感的 quantity 是**串联**颗数，总量 = 单颗 × 颗数。
+
+    电感串在供电路径上，颗数越多回路电感越大 —— 这与电容并联展开
+    恰好相反，两处若都按并联处理，VRM 出口电感会被算成一条支路。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_model_native_params())
+
+    assert out["decoupling"]["series_inductance_h"] == pytest.approx(200e-9)
+    assert out["decoupling"]["caps"], "电感不能混进并联电容支路"
+
+
+def test_normalize_extracts_model_native_geometry():
+    """模型原样的几何键名都要被认出。
+
+    过孔、走线、端口坐标认不出来的话，回路电感与端口位置就凭空
+    缺一块，而判据仍可能通过。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_model_native_params())
+
+    assert out["width_m"] == pytest.approx(0.1)
+    assert out["length_m"] == pytest.approx(0.08)
+    # 12 颗地过孔 + 走线与端口坐标。
+    assert out["via_count"] == 12
+    assert len(out["via_xy_m"]) == 12
+    assert out["vrm_via_xy_m"] == pytest.approx([0.01, 0.01])
+    assert out["excitation_xy_m"] == pytest.approx([0.01, 0.01])
+    assert out["observation_xy_m"] == pytest.approx([0.05, 0.04])
+    # 两条 L3 走线。
+    traces = out["traces"]
+    assert len(traces) == 2
+    assert traces[0]["start_m"] == pytest.approx([0.03, 0.04])
+    assert traces[0]["end_m"] == pytest.approx([0.05, 0.038])
+    assert traces[0]["width_m"] == pytest.approx(0.5e-3)
+    # VRM 源。
+    assert out["vrm_series_r_ohm"] == pytest.approx(0.5)
+    assert out["vrm_series_l_h"] == pytest.approx(2.2e-9)
+
+
+def test_normalize_reads_port_diameter_from_port_block():
+    """端口区级给的直径也要被认出。"""
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params(_model_native_params())
+
+    assert out["port_via_diameter_m"] == pytest.approx(0.6e-3)
+    assert out["port_pad_diameter_m"] == pytest.approx(1.2e-3)
+    assert out["port_antipad_diameter_m"] == pytest.approx(1.6e-3)
+
+
+# ---------- 校验判据：合法基线（无电容支路）必须能过 ----------
+
+def test_input_model_accepts_legitimate_baseline_without_caps():
+    """去耦前基线（只有 VRM 出口电感、没有电容支路）是合法模型。
+
+    MODEL-02 规定去耦前模型就是「移除 10uF 电容阵列」。把它判成输入
+    不可信，会让合法的基线扫描永远跑不过 —— 而基线正是去耦前后对比
+    的那列数据。
+    """
+    from toolpacks.spice_pd import simulate, validate
+
+    stackup = simulate.Stackup(layers=[
+        simulate.Layer(name="D1", thickness_m=2e-4, eps_r=4.5),
+        simulate.Layer(name="D2", thickness_m=2e-4, eps_r=4.5),
+    ])
+    network = simulate.DecouplingNetwork(caps=[], loop_inductance_h=200e-9)
+    load = simulate.LoadModel(current_a=10.0)
+
+    baseline = validate.judge_input_model(stackup, network, load, 0.1, 0.08,
+                                          0.005, expect_decoupling=False)
+    assert baseline["status"] == "passed", baseline.get("reasons")
+
+    # 去耦模型缺支路时仍然要判失败 —— 判据没有被放宽成永远成立。
+    decoupled = validate.judge_input_model(stackup, network, load, 0.1, 0.08,
+                                           0.005, expect_decoupling=True)
+    assert decoupled["status"] == "failed"
+
+
+def test_baseline_model_passes_all_criteria_end_to_end():
+    """去耦前基线模型跑完整条工具链，判据必须全过。
+
+    这条防的是「支路相关判据在基线上必然失败」：去掉全部去耦后的
+    峰值就是它自己，改善幅度恒为 0，判据若不加条件就会把基线打死。
+    """
+    from toolpacks.spice_pd import main as spd_main
+
+    params = _model_native_params()
+    params["decoupling"] = [
+        {"type": "inductor", "value": 1e-07, "quantity": 2,
+         "location": "VRM出口"},
+    ]
+
+    code, results = spd_main.run(params, "var/tmp/test_baseline", 20250308)
+
+    assert code == 0
+    assert all(r["status"] == "passed" for r in results), \
+        [(r["criterion"], r.get("reasons")) for r in results
+         if r["status"] != "passed"]
 
 
 # ---------- 多工艺角 EDA（tool_eda_flow） ----------
@@ -898,3 +1280,84 @@ def test_manifest_artifact_outputs_are_registered(tool_id, pack):
             "%s 的产物登记 %s 不在产物清单里" % (tool_id, item["file"])
         assert item.get("media_type"), "%s 缺 media_type" % item["file"]
         assert item.get("role"), "%s 缺 role" % item["file"]
+
+
+# ---------- 叠层缺层定义与批次坐标 ----------
+
+def test_normalize_stackup_falls_back_to_default_layers():
+    """叠层缺层定义时回落到内建缺省叠层。
+
+    模型常只给叠层里的一部分（板尺寸、过孔、端口），把层定义整个漏掉。
+    那种情况下直接报错等于让任务因为「少写一层」而永久失败。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params({
+        "stackup": {"board_size_m": [0.1, 0.08]},
+    })
+
+    layers = out["stackup"]["layers"]
+    assert len(layers) == 2, "缺省叠层应有两层介质"
+    assert out["copper_thickness_um"] == pytest.approx(105.0)
+    assert out["media_total_thickness_m"] == pytest.approx(0.0004)
+    # 介质层的损耗角不能丢 —— 丢了导体损耗就没了。
+    for layer in layers:
+        assert layer["tan_d"] == pytest.approx(0.02)
+
+
+def test_normalize_stackup_layers_take_precedence_over_default():
+    """给了层定义就用给的，不回落。"""
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params({
+        "stackup": {"layers": [
+            {"name": "D1", "type": "fr4", "thickness_mm": 0.3,
+             "er": 4.2, "tan_d": 0.01},
+        ]},
+    })
+
+    layers = out["stackup"]["layers"]
+    assert len(layers) == 1
+    assert layers[0]["thickness_m"] == pytest.approx(0.0003)
+    assert layers[0]["eps_r"] == pytest.approx(4.2)
+    assert layers[0]["tan_d"] == pytest.approx(0.01)
+
+
+def test_normalize_cap_batch_coordinates_are_assigned_per_cap():
+    """批次坐标数组一颗一坐标。
+
+    模型把 8 颗 10uF 写成 `coordinates_mm: [[x, y], ...]` 加
+    `quantity: 8`。坐标不落到各支路上，位置信息就整个丢了。
+    """
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params({
+        "decoupling": [{
+            "type": "capacitor", "value": 1e-05, "esr_ohm": 0.02,
+            "esl_h": 5e-10, "quantity": 3,
+            "coordinates_mm": [[47, 38], [53, 38], [47, 42]],
+        }],
+    })
+
+    caps = out["decoupling"]["caps"]
+    assert len(caps) == 3
+    assert caps[0]["xy_m"] == pytest.approx([0.047, 0.038])
+    assert caps[1]["xy_m"] == pytest.approx([0.053, 0.038])
+    assert caps[2]["xy_m"] == pytest.approx([0.047, 0.042])
+
+
+def test_normalize_cap_single_coordinate_shared_by_batch():
+    """只给一个坐标时整批共用那个位置。"""
+    from toolpacks.spice_pd import normalize
+
+    out = normalize.normalize_params({
+        "decoupling": [{
+            "type": "capacitor", "value": 1e-05, "quantity": 2,
+            "coordinate_mm": [47, 38],
+        }],
+    })
+
+    caps = out["decoupling"]["caps"]
+    assert len(caps) == 2
+    for cap in caps:
+        assert cap["xy_m"] == pytest.approx([0.047, 0.038])

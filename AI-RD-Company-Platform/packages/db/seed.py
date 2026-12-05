@@ -136,6 +136,24 @@ _DEFAULT_WEIGHTS = {"w_cap": 0.40, "w_load": 0.20, "w_wait": 0.15,
 _ALL_LEVELS = ["public", "internal", "confidential"]
 _ALL_MODELS = ["model_default", "model_restricted"]
 
+# 独立复核岗要能复算任何学科工具的产物。
+#
+# 11 文档第七章「复核人须可用」：复核人须具备对应工具与数据等级权限，
+# 否则候选排除。而复核任务的 required_tools 是从产出任务继承的 ——
+# 产出者用 tool_spice_pd，复核任务就要求 tool_spice_pd。复核岗手里
+# 没有该工具时，hard_filter 会把**全部**候选排除（required_tools ⊄
+# candidate.tools），复核任务永远派不出去，产出任务就永远停在
+# submitted —— 闭环在这一环静默断掉。
+#
+# 所以复核岗必须持有全部学科工具：它是跨学科的复算方，不是某一学科的
+# 执行方。这也与「复核候选池默认包含……质量验证与交付部的复核岗位」
+# 的设计一致。
+_ALL_DISCIPLINE_TOOLS = [
+    "tool_spice_pd", "tool_eda_flow", "tool_fem_solver", "tool_mol_property",
+    "tool_scaffold_split", "tool_evidence_tier", "tool_comm_sim",
+    "tool_fixed_point_frontend", "tool_retrieval_eval", "tool_ablation",
+]
+
 PROFILES = [
     ("agent:pm", {"plan": 90, "requirement": 85, "review_coord": 60},
      ["tool_doc_render", "tool_file_store"], _ALL_LEVELS,
@@ -144,8 +162,8 @@ PROFILES = [
      ["tool_comm_sim", "tool_plot", "tool_doc_render", "tool_file_store"],
      _ALL_LEVELS, _ALL_MODELS, "available", 3, dict(_DEFAULT_WEIGHTS)),
     ("agent:reviewer", {"independent_review": 90, "signal_analysis": 70},
-     ["tool_comm_sim", "tool_fixed_point_frontend", "tool_retrieval_eval",
-      "tool_ablation", "tool_hash_verify", "tool_doc_render"],
+     _ALL_DISCIPLINE_TOOLS + ["tool_hash_verify", "tool_doc_render",
+                              "tool_plot"],
      _ALL_LEVELS, _ALL_MODELS, "available", 2, dict(_DEFAULT_WEIGHTS)),
     # 项目与计划
     ("agent:planner", {"plan": 70, "requirement": 75, "doc_render": 60},
@@ -181,13 +199,14 @@ PROFILES = [
      ["tool_mol_property", "tool_scaffold_split", "tool_evidence_tier",
       "tool_doc_render"],
      _ALL_LEVELS, _ALL_MODELS, "available", 3, dict(_DEFAULT_WEIGHTS)),
-    # 质量验证与交付
+    # 质量验证与交付部
     ("agent:qa_test", {"independent_review": 75, "signal_analysis": 70, "doc_render": 60},
-     ["tool_hash_verify", "tool_comm_sim", "tool_fixed_point_frontend",
-      "tool_retrieval_eval", "tool_ablation", "tool_doc_render"],
+     _ALL_DISCIPLINE_TOOLS + ["tool_hash_verify", "tool_doc_render",
+                              "tool_plot"],
      _ALL_LEVELS, _ALL_MODELS, "available", 2, dict(_DEFAULT_WEIGHTS)),
     ("agent:qa_release", {"independent_review": 78, "doc_render": 82, "plan": 55},
-     ["tool_hash_verify", "tool_doc_render", "tool_file_store"],
+     _ALL_DISCIPLINE_TOOLS + ["tool_hash_verify", "tool_doc_render",
+                              "tool_file_store"],
      _ALL_LEVELS, _ALL_MODELS, "available", 2, dict(_DEFAULT_WEIGHTS)),
     # 科研工具与平台
     ("agent:plat_dev", {"tooling": 88, "doc_render": 62, "plan": 55},
@@ -349,14 +368,32 @@ def seed(session: Session) -> None:
 
 
 def _seed_profiles(session: Session) -> None:
-    """岗位能力画像。能力、工具与数据等级由岗位资源授权决定，不由模型自述。"""
+    """岗位能力画像。能力、工具与数据等级由岗位资源授权决定，不由模型自述。
+
+    存量库必须**对齐**而不是只补缺失行：画像里的工具清单是「谁能接
+    什么活」的唯一依据，只 insert 不 sync 的话，一次授权调整在存量
+    库里永远不生效 —— 同一个坑会在每一张表上按顺序复发（工具表、
+    学科表已各踩过一次）。
+    """
     for aid, caps, tools, levels, profiles, avail, conc, weights in PROFILES:
-        if session.get(AgentProfile, aid) is None:
+        row = session.get(AgentProfile, aid)
+        if row is None:
             session.add(AgentProfile(
-                agent_id=aid, capabilities=caps, tools=tools,
-                data_levels=levels, model_profile_ids=profiles,
+                agent_id=aid, capabilities=caps, tools=list(tools),
+                data_levels=list(levels), model_profile_ids=list(profiles),
                 availability=avail, max_concurrency=conc, current_load=0,
                 weights=weights, updated_at=NOW))
+            continue
+        # 对齐存量行。工具清单与能力字典要赋**新对象**，否则 SQLAlchemy
+        # 按值比较判定为「未修改」，改动不会落库。
+        row.capabilities = dict(caps)
+        row.tools = list(tools)
+        row.data_levels = list(levels)
+        row.model_profile_ids = list(profiles)
+        row.availability = avail
+        row.max_concurrency = conc
+        row.weights = dict(weights)
+        row.updated_at = NOW
     session.flush()
 
 

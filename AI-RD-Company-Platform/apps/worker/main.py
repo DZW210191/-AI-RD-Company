@@ -74,7 +74,10 @@ def run_forever(max_jobs: int = 0, idle_sleep: float = 1.0,
             print("[worker] 收到终止信号，退出")
             return
         except Exception as exc:  # 循环不得因单次异常退出
+            import traceback
+
             print("[worker] 循环异常：%s: %s" % (type(exc).__name__, exc))
+            traceback.print_exc()
 
 
 def main() -> None:

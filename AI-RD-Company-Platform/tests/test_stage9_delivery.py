@@ -100,6 +100,91 @@ def _criteria(session, rv_id: str) -> list[str]:
     ).scalars())
 
 
+def _seed_producer(session, project_id: str, rv_id: str, *,
+                   key: str, title: str, filename: str, content: bytes,
+                   status: str = "accepted", review_only: bool = False,
+                   producer: str = COMM) -> tuple[str, str]:
+    """落一个产出任务及其同名同类型的产物版本。
+
+    返回 (task_id, artifact_version_id)。产物按「标题 + 类型」归并成
+    同一个 Artifact 的多个版本 —— 这正是基线轮与去耦轮共用一份产物
+    登记、导致交付包装错版本的现场。
+    """
+    from packages.db.models import Artifact, ArtifactVersion, Run, Task
+    from packages.shared.core import new_id, now, settings
+    from sqlalchemy import select
+
+    rel = os.path.join("runs", "stage9", filename)
+    path = os.path.join(settings.storage_root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(content)
+
+    av_id = new_id("av_")
+    # 产物按「标题 + 类型」归并 —— 与 _register_artifacts 的口径一致，
+    # 否则造不出「同一产物多个产出方」的现场。
+    artifact = session.execute(
+        select(Artifact).where(Artifact.project_id == project_id,
+                               Artifact.title == title,
+                               Artifact.type == "data")
+    ).scalars().first()
+    if artifact is None:
+        artifact = Artifact(artifact_id=new_id("art_"), project_id=project_id,
+                            type="data", title=title, created_by=producer,
+                            created_at=now())
+        session.add(artifact)
+        session.flush()
+    aid = artifact.artifact_id
+
+    task = Task(task_id=new_id("task_"), project_id=project_id,
+                requirement_version_id=rv_id, key=key,
+                title=key, status=status, priority=100, inputs={}, outputs={},
+                required_capabilities=[], allowed_tools=["tool_comm_sim"],
+                allowed_data_levels=[], review_only=review_only,
+                owner_agent_id=producer, producer_agent_id=producer,
+                created_at=now(), updated_at=now())
+    session.add(task)
+    session.flush()
+
+    run = Run(run_id=new_id("run_"), task_id=task.task_id, job_id=None,
+              attempt=1, tool_id="tool_comm_sim", tool_version="1.0.0",
+              tool_version_id="tv_comm_sim", runtime_digest="sha256:stage9",
+              rng_algorithm="PCG64", seed=20260101, input_digests=[],
+              exit_code=0, output_refs=[], validation_results=[],
+              started_at=now(), finished_at=now(), created_at=now())
+    session.add(run)
+    session.flush()
+
+    version_no = len(session.execute(
+        select(ArtifactVersion).where(ArtifactVersion.artifact_id == aid)
+    ).scalars().all()) + 1
+    session.add(ArtifactVersion(artifact_version_id=av_id, artifact_id=aid,
+                                version_no=version_no,
+                                object_key=rel.replace("\\", "/"),
+                                media_type="text/csv", role="primary",
+                                sha256="", size_bytes=len(content),
+                                data_level="internal",
+                                produced_by_run_id=run.run_id,
+                                created_at=now()))
+    session.flush()
+    artifact = session.get(Artifact, aid)
+    artifact.current_version_id = av_id
+    session.flush()
+    return task.task_id, av_id
+
+
+def _depend(session, successor_id: str, predecessor_id: str) -> None:
+    """登记一条 finish_to_start 依赖：后者依赖前者。"""
+    from packages.db.models import TaskDependency
+    from packages.shared.core import new_id, now
+
+    session.add(TaskDependency(dependency_id=new_id("dep_"),
+                               task_id=successor_id,
+                               depends_on_task_id=predecessor_id,
+                               kind="finish_to_start", created_at=now()))
+    session.flush()
+
+
 def _accepted(cids) -> list[dict]:
     return [{"criterion_id": c, "expected": "1.0", "actual": "1.0",
              "status": "passed", "evidence_ids": []} for c in cids]
@@ -332,6 +417,146 @@ def test_auto_review_path_also_triggers_delivery(client, session):
     assert release.status == "release.ready"
 
 
+# ---------- 交付包装哪一份产物 ----------
+
+def test_delivery_picks_terminal_task_artifact_not_last_written(client, session):
+    """交付包装终点任务的产物，不是最后写入的版本。
+
+    真实缺陷：同一需求版本下有基线扫描与去耦扫描两个产出方，产出
+    **同名同类型**的产物（报告、曲线 CSV、曲线 PNG）。产物按「标题 +
+    类型」归并成一个 Artifact 的多个版本，而 `current_version_id` 指向
+    最后写入的那一个 —— 装进交付包的是基线轮的产物，报告里写的是
+    「去耦未带来改善」。包本身复验全过，结论却是错的。
+
+    这里造出同一现场：基线任务先写、去耦任务后写（因此
+    current_version_id 指向去耦），但交付分析的终点任务依赖两者 ——
+    交付包必须装「终点任务」那一轮的产物。
+    """
+    from packages.db.models import ArtifactVersion, ReleaseItem
+    from packages.shared.delivery import assemble_delivery
+    from sqlalchemy import select
+
+    pid = make_project(client)
+    rv = make_requirement(client, pid)
+    rv_id = rv["requirement_version_id"]
+
+    baseline_id, baseline_av = _seed_producer(
+        session, pid, rv_id, key="RV1-baseline_scan", title="PDN分析报告",
+        filename="baseline.csv", content=b"stage,baseline\n1,1601\n")
+    decoupled_id, decoupled_av = _seed_producer(
+        session, pid, rv_id, key="RV1-decoupled_scan", title="PDN分析报告",
+        filename="decoupled.csv", content=b"stage,decoupled\n1,16.35\n")
+    # 交付分析：链条最后一环，依赖前面两个产出方
+    deliver_id, deliver_av = _seed_producer(
+        session, pid, rv_id, key="RV1-deliver_analysis", title="PDN分析报告",
+        filename="deliver.csv", content=b"stage,final\n1,16.35\n")
+    _depend(session, deliver_id, baseline_id)
+    _depend(session, deliver_id, decoupled_id)
+    # 复核轮会在交付分析之后又写一版 —— 于是 current_version_id 指向
+    # 的是上游复核轮，不是终点任务。真实缺陷正是装了这一个：包复验全过，
+    # 报告结论却是基线轮的。
+    _seed_producer(session, pid, rv_id, key="RV1-baseline_scan-REV-1",
+                   title="PDN分析报告", filename="baseline_rev.csv",
+                   content=b"stage,baseline\n1,1601\n", review_only=True)
+
+    release = assemble_delivery(session, pid, rv_id)
+    item = session.execute(
+        select(ReleaseItem).where(ReleaseItem.release_id == release.release_id)
+        .order_by(ReleaseItem.entry_no).limit(1)).scalar_one()
+    picked = session.get(ArtifactVersion, item.artifact_version_id)
+
+    assert picked.artifact_version_id == deliver_av, \
+        "交付包装的不是终点任务的产物: %s" % picked.artifact_version_id
+
+
+def test_delivery_ignores_review_only_producer(client, session):
+    """复核轮产出的版本不进交付包 —— 复算结论是判定依据，不是交付物。"""
+    from packages.db.models import ArtifactVersion, ReleaseItem
+    from packages.shared.delivery import assemble_delivery
+    from sqlalchemy import select
+
+    pid = make_project(client)
+    rv = make_requirement(client, pid)
+    rv_id = rv["requirement_version_id"]
+
+    produce_id, produce_av = _seed_producer(
+        session, pid, rv_id, key="RV1-produce", title="PDN分析报告",
+        filename="produce.csv", content=b"stage,produce\n1,16.35\n")
+    # 复核任务：同产物再写一版，但它是 review_only
+    review_id, review_av = _seed_producer(
+        session, pid, rv_id, key="RV1-produce-REV-1", title="PDN分析报告",
+        filename="review.csv", content=b"stage,review\n1,16.35\n",
+        review_only=True)
+
+    release = assemble_delivery(session, pid, rv_id)
+    item = session.execute(
+        select(ReleaseItem).where(ReleaseItem.release_id == release.release_id)
+        .order_by(ReleaseItem.entry_no).limit(1)).scalar_one()
+    picked = session.get(ArtifactVersion, item.artifact_version_id)
+
+    assert picked.artifact_version_id == produce_av, \
+        "交付包装了复核轮产物: %s" % picked.artifact_version_id
+
+
+def test_delivery_rejected_when_chain_not_finished(client, session):
+    """链条没走完就不组包 —— 交付给 CEO 的不能是半成品。
+
+    终点任务还没通过复核时组包必须被拒：装进去的是中间环节的产物，
+    结论未定。
+    """
+    from packages.shared.delivery import assemble_delivery
+    from packages.shared.errors import ApiError
+
+    pid = make_project(client)
+    rv = make_requirement(client, pid)
+    rv_id = rv["requirement_version_id"]
+
+    upstream_id, _ = _seed_producer(
+        session, pid, rv_id, key="RV1-upstream", title="PDN分析报告",
+        filename="upstream.csv", content=b"stage,upstream\n1,1601\n")
+    # 终点任务尚未验收
+    deliver_id, _ = _seed_producer(
+        session, pid, rv_id, key="RV1-deliver", title="PDN分析报告",
+        filename="deliver.csv", content=b"stage,final\n1,16.35\n",
+        status="submitted")
+    _depend(session, deliver_id, upstream_id)
+
+    with pytest.raises(ApiError) as exc:
+        assemble_delivery(session, pid, rv_id)
+    assert exc.value.code == "VALIDATION_FAILED"
+
+
+def test_delivery_falls_back_to_accepted_producer_for_missing_artifact(
+        client, session):
+    """终点任务没产某件产物时，回落到其它已验收产出方的版本。
+
+    交付包不该因为某个中间产物不是终点任务产的就缺一块。
+    """
+    from packages.db.models import ArtifactVersion, ReleaseItem
+    from packages.shared.delivery import assemble_delivery
+    from sqlalchemy import select
+
+    pid = make_project(client)
+    rv = make_requirement(client, pid)
+    rv_id = rv["requirement_version_id"]
+
+    upstream_id, upstream_av = _seed_producer(
+        session, pid, rv_id, key="RV1-upstream", title="附属数据",
+        filename="extra.csv", content=b"k,v\n1,2\n")
+    deliver_id, _ = _seed_producer(
+        session, pid, rv_id, key="RV1-deliver", title="PDN分析报告",
+        filename="deliver.csv", content=b"stage,final\n1,16.35\n")
+    _depend(session, deliver_id, upstream_id)
+
+    release = assemble_delivery(session, pid, rv_id)
+    items = session.execute(
+        select(ReleaseItem).where(ReleaseItem.release_id == release.release_id)
+        .order_by(ReleaseItem.entry_no)).scalars().all()
+    picked = {session.get(ArtifactVersion, i.artifact_version_id).artifact_version_id
+              for i in items}
+    assert upstream_av in picked, "终点任务未产出的产物被漏掉了"
+
+
 # ---------- 工具成本入账 ----------
 
 def test_tool_cost_charged_to_project_budget(client, session):
@@ -541,3 +766,54 @@ def test_review_response_still_covers_contract_fields(client, session):
     assert required
     missing = [f for f in required if f not in body]
     assert not missing, "复核响应缺契约字段: %s" % missing
+
+
+def test_delivery_repackages_when_artifacts_changed(client, session):
+    """产物版本被顶替就得重新组包 —— 复用旧包会把过期结论交给 CEO。
+
+    实测踩到的坑：第一次复核通过时终点任务还没跑完，包里装的是中间
+    环节的产物；后来终点任务通过复核，它产出的报告才是该装的那一份。
+    旧逻辑直接复用旧包，CEO 签收的是半成品的结论。
+    """
+    pid = make_project(client)
+    rv = make_requirement(client, pid)
+    rv_id = rv["requirement_version_id"]
+    cids = _criteria(session, rv_id)
+
+    # 中间环节与终点任务产同名同类型的产物 —— 归并成同一个 Artifact
+    # 的多个版本，与真实现场一致。
+    mid_id, _ = _seed_producer(
+        session, pid, rv_id, key="RV1-mid", title="PDN 报告",
+        filename="mid.csv", content=b"a,b\n1,2\n", status="submitted")
+    deliver_id, _ = _seed_producer(
+        session, pid, rv_id, key="RV1-deliver", title="PDN 报告",
+        filename="final.csv", content=b"x,y\n1,1\n", status="submitted")
+    _depend(session, deliver_id, mid_id)
+
+    body = client.post("/api/v1/tasks/%s/reviews" % deliver_id, headers=as_(QA),
+                       json={"decision": "accepted",
+                             "results": _accepted(cids)}).json()
+    assert body["delivery"]["ok"] is True
+    first_release = body["delivery"]["release_id"]
+
+    from packages.db.models import ReleaseItem
+    from sqlalchemy import select
+
+    def packed(release_id):
+        return set(session.execute(
+            select(ReleaseItem.artifact_version_id).where(
+                ReleaseItem.release_id == release_id)).scalars())
+
+    # 终点任务之后又产了一版：成为新的终点，包里那份已被顶替。
+    newer_id, new_av = _seed_producer(
+        session, pid, rv_id, key="RV1-deliver-v2", title="PDN 报告",
+        filename="final_v2.csv", content=b"x,y\n2,2\n", status="submitted")
+    _depend(session, newer_id, deliver_id)
+
+    body2 = client.post("/api/v1/tasks/%s/reviews" % newer_id, headers=as_(QA),
+                        json={"decision": "accepted",
+                              "results": _accepted(cids)}).json()
+    assert body2["delivery"]["ok"] is True
+    second_release = body2["delivery"]["release_id"]
+    assert second_release != first_release, "产物被顶替后不得复用旧包"
+    assert new_av in packed(second_release), "新包必须装新版本"

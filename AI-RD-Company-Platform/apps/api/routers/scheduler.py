@@ -21,6 +21,7 @@ from packages.db.models import (
     ModelProfile,
     Release,
     Role,
+    Run,
     Task,
     ToolVersion,
 )
@@ -220,6 +221,12 @@ def post_task_dispatch(task_id: str, payload: dict[str, Any],
     t.updated_at = now()
     session.flush()
 
+    # 人工改派同样要解引用入参里的跨任务引用 —— 人工改派常常正是
+    # 为了「参数形状不对、改完重跑」，引用没解开的话改完还是跑不了。
+    from packages.shared.references import apply_resolved_inputs
+
+    apply_resolved_inputs(session, t)
+
     tool_id = (list(t.allowed_tools or []) or [None])[0]
     tool_version = None
     if tool_id:
@@ -228,14 +235,49 @@ def post_task_dispatch(task_id: str, payload: dict[str, Any],
         tv = latest_tool_version(session, tool_id)
         tool_version = tv.version if tv is not None else None
 
-    job = Job(
-        job_id="job_" + task_id.split("_", 1)[-1][:12],
-        task_id=task_id, state="pending", priority=t.priority, attempt=0,
-        required_tool_id=tool_id,
-        required_tool_version=tool_version, max_attempts=3, not_before=now(),
-        created_at=now(), updated_at=now())
-    session.add(job)
-    session.flush()
+    # 一个任务只对应一个作业（job 表对 task_id 有唯一约束）。已有作业
+    # 时复用并重置 —— 人工改派是「推翻自动停止的决定、重新跑一遍」的
+    # 显式动作：作业从 cancelled 复活，人已经改了参数或换了人，原来的
+    # 返工上限不该再拦住它。
+    #
+    # attempt **不回退**：运行记录以 (task_id, attempt) 唯一，回退到 0
+    # 会与历史运行撞唯一约束，下一次领取建不出运行记录，作业领了也
+    # 交不了结果。改为在历史 attempt 之上继续，并放宽一次上限。
+    existing = session.execute(
+        select(Job).where(Job.task_id == task_id)).scalars().first()
+    if existing is not None:
+        existing.state = "pending"
+        existing.priority = t.priority
+        existing.required_tool_id = tool_id or existing.required_tool_id
+        existing.required_tool_version = tool_version or existing.required_tool_version
+        # attempt 至少要高于历史运行记录的最大 attempt —— 否则下一次
+        # 领取建出的运行记录会与历史撞 (task_id, attempt) 唯一约束。
+        last_run_attempt = session.execute(
+            select(func.max(Run.attempt)).where(Run.task_id == task_id)
+        ).scalar() or 0
+        existing.attempt = max(int(existing.attempt or 0), int(last_run_attempt))
+        existing.max_attempts = max(int(existing.max_attempts or 3),
+                                    existing.attempt + 1)
+        existing.not_before = now()
+        existing.updated_at = now()
+        session.flush()
+        job = existing
+    else:
+        job = Job(
+            job_id="job_" + task_id.split("_", 1)[-1][:12],
+            task_id=task_id, state="pending", priority=t.priority, attempt=0,
+            required_tool_id=tool_id,
+            required_tool_version=tool_version, max_attempts=3, not_before=now(),
+            created_at=now(), updated_at=now())
+        session.add(job)
+        session.flush()
+
+    # 人工解阻：清掉返工上限的判定标记，让任务回到正常推进轨道。
+    if t.block_reason:
+        from packages.shared.autonomy import REWORK_LIMIT_MARKER
+
+        t.block_reason = t.block_reason.replace(REWORK_LIMIT_MARKER, "").strip()
+        session.flush()
 
     dispatch_id = new_id("dsp_")
     session.add(DispatchDecision(

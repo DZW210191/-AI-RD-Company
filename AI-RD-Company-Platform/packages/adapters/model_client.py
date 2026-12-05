@@ -447,6 +447,14 @@ def invoke_model(session: Session, request: ModelRequest,
     fallback_from: str | None = None
     last_error: ApiError | None = None
 
+    # 提交后再发起网络调用。
+    #
+    # 模型往返在本机端点普遍是 100–400 秒。SQLite 只有一个写锁，
+    # 攥着事务不放，api 的写请求会全线撞「database is locked」——
+    # 表现为 CEO 建项目、提需求全线 500。调用前只做读取，提交不会
+    # 提前落库半成品状态；调用后的计量与事件在下面另行落库。
+    session.commit()
+
     for index, profile in enumerate(chain):
         if not profile.enabled:
             last_error = ApiError("MODEL_NOT_CONFIGURED",

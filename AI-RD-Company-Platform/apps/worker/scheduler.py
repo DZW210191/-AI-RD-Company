@@ -172,9 +172,17 @@ def run_forever(interval: float | None = None) -> None:
                 promoted = promote_rework(session, actor_id)
                 if promoted:
                     print("[scheduler] 返工任务回到就绪态 %d 个" % promoted)
+                # 提交后再调模型。
+                #
+                # 需求理解与分解都要调外部模型，本机端点单次往返普遍在
+                # 100–400 秒。SQLite 只有一个写锁，攥着事务不放，api 的
+                # 写请求就全线撞「database is locked」。理解与分解各自
+                # 独立落库，先提交不会丢状态。
+                session.commit()
                 understood = understand_directions(session, actor_id)
                 if understood:
                     print("[scheduler] 理解 CEO 指令 %d 条" % understood)
+                session.commit()
                 decomposed = decompose_requirements(session, actor_id)
                 if decomposed:
                     print("[scheduler] 需求分解新建任务 %d 个" % decomposed)

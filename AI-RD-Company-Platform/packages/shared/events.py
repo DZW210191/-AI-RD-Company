@@ -9,11 +9,16 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from packages.db.models import Event, Outbox
 from packages.shared.core import new_event_id, new_id, now
 from packages.shared.errors import ApiError
+
+# 序号冲突的重试上限。两个进程（api / scheduler）同时落事件时，
+# 可能读到同一个 max(seq) 而分配到同一个序号。
+SEQ_ALLOC_ATTEMPTS = 8
 
 
 def next_seq(session: Session, project_id: str) -> int:
@@ -29,32 +34,46 @@ def append_event(session: Session, *, project_id: str, type: str, actor_id: str,
                  company_id: str = "org_1") -> Event:
     """追加一条事件并登记发件箱。
 
-    调用方负责在同一事务内提交。序号冲突时抛出 IntegrityError 由上层重试。
-    """
-    seq = next_seq(session, project_id)
-    event = Event(
-        event_id=new_event_id(),
-        project_id=project_id,
-        seq=seq,
-        type=type,
-        payload=payload,
-        actor_id=actor_id,
-        company_id=company_id,
-        correlation_id=correlation_id,
-        created_at=now(),
-    )
-    session.add(event)
-    session.flush()
+    调用方负责在同一事务内提交。
 
-    session.add(Outbox(
-        outbox_id=new_id("obx_"),
-        event_id=event.event_id,
-        status="pending",
-        attempts=0,
-        available_at=now(),
-        created_at=now(),
-    ))
-    return event
+    序号按项目内递增分配。并发落事件时（api 与 scheduler 各写各的）
+    两个进程可能读到同一个 max(seq)，分配到同一个序号而撞上
+    (project_id, seq) 唯一约束。此时回滚到保存点、重算序号重试 ——
+    事件流是平台的事实来源，丢一条事件比多一次重试严重得多。
+    """
+    last_error: IntegrityError | None = None
+    for _ in range(SEQ_ALLOC_ATTEMPTS):
+        seq = next_seq(session, project_id)
+        try:
+            with session.begin_nested():
+                event = Event(
+                    event_id=new_event_id(),
+                    project_id=project_id,
+                    seq=seq,
+                    type=type,
+                    payload=payload,
+                    actor_id=actor_id,
+                    company_id=company_id,
+                    correlation_id=correlation_id,
+                    created_at=now(),
+                )
+                session.add(event)
+                session.flush()
+
+                session.add(Outbox(
+                    outbox_id=new_id("obx_"),
+                    event_id=event.event_id,
+                    status="pending",
+                    attempts=0,
+                    available_at=now(),
+                    created_at=now(),
+                ))
+                session.flush()
+            return event
+        except IntegrityError as exc:
+            last_error = exc
+            continue
+    raise last_error if last_error is not None else RuntimeError("事件序号分配失败")
 
 
 def read_events(session: Session, project_id: str, after_seq: int = 0,

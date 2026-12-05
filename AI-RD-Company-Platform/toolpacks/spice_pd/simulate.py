@@ -399,6 +399,58 @@ def plane_capacitance(stackup: Stackup, width_m: float,
     return EPS0 * stackup.eps_r() * width_m * length_m / h
 
 
+def plane_pair_inductance_h(separation_m: float, path_length_m: float,
+                             plane_width_m: float) -> float:
+    """平面对（平行板）的回路电感。
+
+    电流从电源平面走到负载再经参考平面回来，回路围出的面积是
+    A = 路径长度 × 面间距。平行板对的回路电感按 L ≈ μ0·h·ℓ/W 给：
+    h 是面间距，ℓ 是电流路径长度，W 是平面的有效宽度。
+
+    这不是精确解，但量级正确，且让抗谐振频率真的跟板子的几何有关 ——
+    换一块板、挪一个端口，抗谐振就挪。这比一个写死的缺省电感强得多。
+    """
+    h = max(float(separation_m), 1e-9)
+    length = max(float(path_length_m), 1e-9)
+    width = max(float(plane_width_m), 1e-9)
+    return MU0 * h * length / width
+
+
+def via_inductance_h(height_m: float, radius_m: float) -> float:
+    """单个过孔的寄生电感。
+
+    圆柱形过孔的近似式 L ≈ μ0·h/(2π)·ln(1 + h/r)。过孔高度等于介质
+    厚度，半径是孔半径。
+    """
+    h = max(float(height_m), 1e-9)
+    r = max(float(radius_m), 1e-9)
+    return MU0 * h / (2.0 * math.pi) * math.log(1.0 + h / r)
+
+
+def trace_loop_inductance_h(length_m: float, separation_m: float) -> float:
+    """走线在参考平面上方的回路电感（每米）。
+
+    走线与其镜像电流围成的回路面积是 ℓ×h，周长约 2ℓ，于是 L ≈ μ0·h/2
+    每米。走线越靠近参考平面，h 越小，回路电感越小。
+    """
+    h = max(float(separation_m), 1e-9)
+    return MU0 * h / 2.0 * max(float(length_m), 0.0)
+
+
+def target_impedance_ohm(freq_hz: np.ndarray, r_target_ohm: float,
+                          c_target_f: float) -> np.ndarray:
+    """频率相关的目标阻抗 Ztarget(f) = Rtarget/(2π·f·C)。
+
+    这是**需求给定的口径**，与工具内部「纹波上限/(2·I)」的另一种口径
+    不是一回事：前者随频率下降，后者与频率无关。交付 CSV 的
+    target_z_ohm 列用的是这一支。
+    """
+    f = np.asarray(freq_hz, dtype=np.float64)
+    if r_target_ohm <= 0 or c_target_f <= 0:
+        return np.zeros_like(f)
+    return float(r_target_ohm) / (2.0 * math.pi * f * float(c_target_f))
+
+
 def path_impedance(stackup: Stackup, width_m: float, length_m: float,
                    connection_ohm: float, path_inductance_h: float,
                    freq_hz: np.ndarray) -> np.ndarray:
@@ -564,11 +616,33 @@ def _shunt_admittance(stackup: Stackup, network: DecouplingNetwork,
     return y
 
 
+def analyze_at(stackup: Stackup, network: DecouplingNetwork,
+               load: LoadModel, width_m: float, length_m: float,
+               connection_ohm: float, path_inductance_h: float,
+               freq_hz: np.ndarray) -> ImpedanceResult:
+    """在**给定的频点序列**上求负载看到的传递阻抗。
+
+    与 `analyze` 的区别：`analyze` 在对数均匀网格上扫描并在抗谐振峰
+    附近细化，`analyze_at` 严格按传入的频点求值，一个点都不多、一个
+    点都不少。
+
+    交付 CSV 的频点必须走这条路线：需求给的是「10MHz~2GHz 共 200 个
+    严格递增对数点」，从计算域插值出来的阻抗不是那个频点上的真实端口
+    阻抗 —— 抗谐振峰只有千分之几宽，插值会把峰顶抹平，交付的表与
+    结论就对不上了。
+
+    返回的 ImpedanceResult 的 freq_hz 就是传入的频点，不做细化。
+    """
+    freq = np.asarray(freq_hz, dtype=np.float64)
+    return _analyze_on_grid(stackup, network, load, width_m, length_m,
+                            connection_ohm, path_inductance_h, freq)
+
+
 def analyze(stackup: Stackup, network: DecouplingNetwork, load: LoadModel,
             width_m: float, length_m: float, connection_ohm: float,
             path_inductance_h: float,
             freq_range: FreqRange) -> ImpedanceResult:
-    """扫描频段，求电源域传递阻抗。
+    """扫描频段，求电源域传递阻抗.
 
     path_inductance_h 是供电路径的回路电感。它与节点上的总电容构成
     并联谐振 —— 电源域的抗谐振（阻抗峰）就在这个点上，去耦网络的作用
@@ -890,13 +964,17 @@ def ripple_samples(result: ImpedanceResult, load: LoadModel,
     impedance = np.asarray(result.impedance, dtype=np.complex128)
     if freq.size == 0:
         return np.zeros(0)
-    spectrum = np.abs(impedance) * load.noise_a * rng.normal(
-        0.0, 1.0, size=freq.size)
+    magnitude = np.abs(impedance)
+    # 抗谐振点上 |Z| 发散（|Y| 过零），那是数学上的无穷，不是可抽样的
+    # 噪声成分。留着它会把后面的 FFT 变成 NaN —— 波形全废，而波形只是
+    # 纹波的可视化，峰值结论另有出处。这里把非有限值置零。
+    magnitude = np.where(np.isfinite(magnitude), magnitude, 0.0)
+    spectrum = magnitude * load.noise_a * rng.normal(0.0, 1.0, size=freq.size)
     uniform = np.linspace(freq[0], freq[-1], freq.size)
     magnitude = np.interp(uniform, freq, spectrum)
     signal = np.fft.irfft(magnitude, n=freq.size)
     peak = float(np.max(np.abs(signal))) if signal.size else 0.0
-    if peak > 0:
+    if peak > 0 and np.isfinite(peak):
         signal = signal / peak
     return signal[:int(n_samples)] if n_samples < signal.size else signal
 

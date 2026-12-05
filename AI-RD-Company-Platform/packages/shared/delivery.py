@@ -79,41 +79,80 @@ SELF_VERIFY_ENVIRONMENT = "platform-local-clean-room"
 
 # ---------- 组包 ----------
 
+def _terminal_task_ids(session: Session, project_id: str,
+                       requirement_version_id: str) -> set[str]:
+    """该需求版本下的「终点任务」。
+
+    终点任务 = 在该需求版本里**没有后继**的非复核任务。它是这一轮
+    研发链条的最后一环 —— 报告、汇总、交付物由它产出。
+
+    **交付包要装终点任务的产物，不是任意已验收任务的产物。**
+
+    一个需求版本常有好几个产出方（去耦前基线扫描、去耦后扫描、重复
+    采样、交付分析）。它们产出的产物**同名同类**（报告、曲线 CSV、
+    曲线 PNG），登记时按「标题 + 类型」归并成同一个产物、多个版本。
+    早先的取法是「每个产物的当前版本」，而当前版本指向的是**最后写入**
+    的那个版本 —— 于是基线轮的产物被装进了交付包，报告里写的是
+    「去耦前 1601 Ω / 去耦后 1601 Ω，去耦未带来改善」。包本身复验
+    全过（哈希、路径、锁文件都对），结论却是错的。
+
+    复核任务不建依赖行，因此复核轮不会把某个产出任务从「终点」里
+    挤出去 —— 判据不受复核干扰。
+    """
+    from packages.db.models import TaskDependency
+
+    task_ids = set(session.execute(
+        select(Task.task_id).where(
+            Task.project_id == project_id,
+            Task.requirement_version_id == requirement_version_id,
+            Task.review_only.is_(False))
+    ).scalars())
+    if not task_ids:
+        return set()
+    # 有人依赖的任务不是终点 —— 依赖行里 task_id 是后继，
+    # depends_on_task_id 是前置。
+    depended = set(session.execute(
+        select(TaskDependency.depends_on_task_id).where(
+            TaskDependency.task_id.in_(task_ids))
+    ).scalars())
+    return task_ids - depended
+
+
+def _accepted_task_ids(session: Session, project_id: str,
+                       requirement_version_id: str) -> set[str]:
+    """该需求版本下已通过复核的产出任务。"""
+    return set(session.execute(
+        select(Task.task_id).where(
+            Task.project_id == project_id,
+            Task.status == "accepted",
+            Task.requirement_version_id == requirement_version_id,
+            Task.review_only.is_(False))
+    ).scalars())
+
+
 def _accepted_artifact_versions(session: Session,
                                 project_id: str,
                                 requirement_version_id: str
                                 ) -> list[ArtifactVersion]:
-    """该需求版本下、已被复核通过的产物版本。
+    """该需求版本下、应当进交付包的产物版本。
 
-    取每个产物的**当前版本**，且只取产自「已 accepted 且非复核任务」的
-    版本的产物 —— 未通过复核的产物不进交付包。
+    取产自**终点任务**的版本。终点任务还没通过复核时（该需求版本
+    的研发链条尚未走完），本函数返回空列表 —— 组包会被拒。这是有意
+    为之：链条没走完就组包，装进去的是中间环节的产物，交付给 CEO 的
+    是半成品。
 
-    **为什么排除复核任务产出的版本**
+    终点任务没有产出某个产物时，回落到其他已验收产出任务的版本 ——
+    交付包不该因为某个中间产物不是终点任务产的就缺一块。
 
-    独立复核那一轮会产出与产出任务同名同类的产物版本（复算跑一遍，
-    产物登记按「标题 + 类型」归并）。复核轮的产物登记在产出轮之后，
-    因此 `current_version_id` 指向的是**复核轮**的版本。而复核轮在
-    组包这一刻还不是 accepted 状态（它在 `record_review` 之后才被收尾），
-    于是按 current 取版本会取到复核轮 —— 或者在复核轮已收尾后取到
-    复核轮的复算产物。
-
-    交付包要装的是**产出方那一轮**的产物，不是复算产物：复算产物是
-    判定依据，不是交付物本身。因此这里按运行的任务过滤掉复核任务，
-    并在同名产物的多个候选版本中，取产出自非复核任务的那个。
+    **复核任务产出的版本一律排除**：复算产物是判定依据，不是交付物
+    本身。
     """
-    excluded: set[str] = set()
-    accepted_task_ids = set(session.execute(
-        select(Task.task_id).where(
-            Task.project_id == project_id,
-            Task.status == "accepted",
-            Task.requirement_version_id == requirement_version_id)
-    ).scalars())
-    # 复核任务本身不算产出方
-    review_task_ids = set(session.execute(
-        select(Task.task_id).where(
-            Task.project_id == project_id,
-            Task.review_only.is_(True))
-    ).scalars())
+    accepted = _accepted_task_ids(session, project_id, requirement_version_id)
+    terminal = _terminal_task_ids(session, project_id, requirement_version_id)
+    terminal_accepted = terminal & accepted
+    if not terminal_accepted:
+        # 终点任务尚未验收 —— 这轮需求还没做完，不组包。
+        return []
 
     artifacts = list(session.execute(
         select(Artifact).where(Artifact.project_id == project_id)
@@ -121,50 +160,32 @@ def _accepted_artifact_versions(session: Session,
 
     out: list[ArtifactVersion] = []
     for art in artifacts:
-        if not art.current_version_id:
-            continue
-        av = session.get(ArtifactVersion, art.current_version_id)
-        if av is None or not av.produced_by_run_id:
-            continue
-        run = session.get(Run, av.produced_by_run_id)
-        if run is None:
-            continue
-        if run.task_id in review_task_ids:
-            # 当前版本是复核轮产出的 —— 回退到该产物的产出方版本。
-            # 复核轮此刻通常还不是 accepted（它在 record_review 之后才收尾），
-            # 所以这里不能先按 accepted 过滤。
-            av = _producer_version(session, art, accepted_task_ids,
-                                   review_task_ids)
-            if av is None:
-                continue
-            out.append(av)
-            continue
-        if run.task_id not in accepted_task_ids:
-            continue
-        out.append(av)
+        versions = list(session.execute(
+            select(ArtifactVersion).where(
+                ArtifactVersion.artifact_id == art.artifact_id)
+            .order_by(ArtifactVersion.version_no.desc())).scalars())
+        picked = _pick_version(session, versions, terminal_accepted)
+        if picked is None:
+            picked = _pick_version(session, versions, accepted)
+        if picked is not None:
+            out.append(picked)
     return out
 
 
-def _producer_version(session: Session, art: Artifact,
-                      accepted_task_ids: set[str],
-                      excluded_task_ids: set[str]) -> ArtifactVersion | None:
-    """取该产物中产出自「已验收的非复核任务」的最新版本。
+def _pick_version(session: Session, versions: list[ArtifactVersion],
+                  task_ids: set[str]) -> ArtifactVersion | None:
+    """从候选版本里取产自给定任务的最新一个。
 
-    没有这样的版本即返回 None —— 该产物目前只有复算版本，不进交付包。
+    候选按 version_no 倒序 —— 最新写入的优先。`current_version_id`
+    不参与判断：它指向的是最后写入的版本，与「该装哪一份」无关。
     """
-    versions = list(session.execute(
-        select(ArtifactVersion).where(
-            ArtifactVersion.artifact_id == art.artifact_id)
-        .order_by(ArtifactVersion.version_no.desc())).scalars())
     for av in versions:
         if not av.produced_by_run_id:
             continue
         run = session.get(Run, av.produced_by_run_id)
         if run is None:
             continue
-        if run.task_id in excluded_task_ids:
-            continue
-        if run.task_id not in accepted_task_ids:
+        if run.task_id not in task_ids:
             continue
         return av
     return None
@@ -175,6 +196,45 @@ def _role_of(av: ArtifactVersion) -> str:
     role = (av.role or "data").lower()
     allowed = ("source", "preview", "data", "report", "test", "log")
     return role if role in allowed else "data"
+
+
+def _package_is_stale(session: Session, release: Release) -> bool:
+    """交付包里的产物版本是否已经被别的版本顶替。
+
+    逐份产物比：**包里装的那一版**与「现在该装的那一版」是不是同一份。
+    不同就是过期。
+
+    只比**顶替**，不比**新增**：链条走完后新出现一份产物，不构成过期
+    —— 旧包仍然装的是它该装的那些。反过来，同一份产物的版本换了
+    （基线轮的产物被终点任务的新版本顶替），旧包就是错的：CEO 拿到
+    的结论不是这一轮算出来的那份。
+
+    按版本身份（artifact_version_id）比而不是按数量比 —— 同一份产物
+    的新版本与旧版本数量相同，内容却不同，只比数量会误判成没变。
+    """
+    from packages.db.models import ReleaseItem
+
+    wanted = _accepted_artifact_versions(session, release.project_id,
+                                        release.requirement_version_id)
+    if not wanted:
+        # 现在一份都装不出来（链条没走完）。旧包也是错的 —— 它装的是
+        # 中间环节的产物。判为过期，让组包去拒。
+        return True
+    wanted_by_artifact = {av.artifact_id: av.artifact_version_id
+                           for av in wanted}
+    packed = list(session.execute(
+        select(ReleaseItem.artifact_version_id).where(
+            ReleaseItem.release_id == release.release_id)).scalars())
+    for av_id in packed:
+        artifact_id = session.execute(
+            select(ArtifactVersion.artifact_id).where(
+                ArtifactVersion.artifact_version_id == av_id)).scalar()
+        if artifact_id is None:
+            continue
+        want = wanted_by_artifact.get(artifact_id)
+        if want is not None and want != av_id:
+            return True
+    return False
 
 
 def assemble_delivery(session: Session, project_id: str,
@@ -460,6 +520,22 @@ def auto_deliver(session: Session, task_id: str, *,
             Release.status.in_(["frozen", "release.ready"]))
         .order_by(Release.created_at.desc()).limit(1)
     ).scalar_one_or_none()
+    if existing is not None and _package_is_stale(session, existing):
+        # 包里的产物版本早于当前该装的那一份 —— 重新组包。
+        #
+        # 复用只对「同一批产物」成立。链条走完的时点不同，产物版本就
+        # 不同：第一次组包时终点任务还没跑完，装的是中间环节的产物；
+        # 后来终点任务通过了复核，它产出的报告才是该装的那一份。直接
+        # 复用旧包，CEO 拿到的仍是半成品的结论。
+        from packages.shared.releases import transition_release
+
+        try:
+            transition_release(existing, "draft",
+                               "产物已更新，重新组包")
+            session.flush()
+        except ApiError:
+            pass
+        existing = None
     if existing is not None:
         if existing.status == "frozen":
             try:

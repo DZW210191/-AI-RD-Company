@@ -629,6 +629,17 @@ def _freeze_from_analysis(session: Session, d: Direction,
         "assumptions": list(payload.get("assumptions") or []),
         "at": now().isoformat(),
     }
+    # CEO 答复过的澄清必须逐条记下来 —— 这是需求里**唯一的确定性参数
+    # 来源**（叠层、过孔坐标、去耦容值、VRM 源…全在这些答复里）。
+    #
+    # 不记下来，分解阶段就看不到它们，模型只能按自己的理解瞎猜：
+    # 猜出来的过孔坐标、容值、源阻抗全错，而失败原因落在下游工具上，
+    # 很难回溯到「答复没进提示词」这一步。
+    answered_rows = [
+        {"dimension": c.dimension, "question": c.question, "answer": c.answer}
+        for c in _clarifications_of(session, d.direction_id) if c.answer]
+    if answered_rows:
+        assumptions["intake"]["clarifications"] = answered_rows
     # 澄清未收敛就被迫定稿时，把未答复的问题记下来 ——
     # 复核阶段要照着这些缺口核对，不能让它们悄悄消失。
     #

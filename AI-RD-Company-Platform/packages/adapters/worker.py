@@ -90,6 +90,14 @@ class Worker:
         if grant is None:
             grant = lease_job(session, job_id, self.worker_id,
                               self.lease_seconds)
+        # 领取已落库（作业 leased + 运行记录建立），此处提交以释放写锁。
+        #
+        # 工具执行是长耗时的子进程调用（有的工具跑几分钟）。本地 SQLite
+        # 只有一个写锁，worker 攥着事务不放，api 的任何写请求就会撞上
+        # 「database is locked」—— 表现为 CEO 建项目、提需求全线 500。
+        # 租约的代次与 attempt 已落库，提交不会丢租约；执行期间的失败
+        # 走下面的异常分支另行落库。
+        session.commit()
         payload: dict[str, Any] = dict(grant.job_payload or {})
 
         tool_id = payload.get("tool_id") or ""

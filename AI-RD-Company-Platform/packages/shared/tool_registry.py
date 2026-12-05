@@ -361,7 +361,11 @@ def sync_spec_availability(session: Session, *, actor_id: str,
     规格本身写着 pending 的工具不动：那些是真的缺前置条件（模型库未就位、
     数据许可未取得），不是登记漂移。
 
-    返回 {"diffs": [...], "applied": n}。
+    **input_schema 也在这里对齐**。种子只写 input_schema，规格改了字段
+    登记之后存量库永远够不到 —— 执行层的参数校验按库里的 schema 走，
+    于是新登记的字段被判「未登记的输入字段」，参数校验直接拒绝。
+
+    返回 {"diffs": [...], "applied": n, "schema_applied": m}。
     """
     from packages.db.tool_specs import get_spec
 
@@ -391,7 +395,73 @@ def sync_spec_availability(session: Session, *, actor_id: str,
             set_availability(session, d["tool_id"], "available",
                              actor_id=actor_id, gap_reason="")
             applied += 1
-    return {"diffs": diffs, "applied": applied}
+    schema_applied = _sync_input_schemas(session, apply=apply)
+    return {"diffs": diffs, "applied": applied,
+            "schema_applied": schema_applied}
+
+
+def _sync_input_schemas(session: Session, *, apply: bool) -> int:
+    """把工具的 input_schema 对齐到当前登记规格。
+
+    只补**新增字段**与**必填标志变化**，不动已登记字段的类型与约束：
+    存量库里已登记字段的类型被改掉会让历史运行的入参突然不合规。
+
+    返回对齐的工具数。
+    """
+    from packages.db.tool_specs import get_spec
+
+    count = 0
+    for tool in session.execute(select(Tool)).scalars():
+        spec = get_spec(tool.tool_id)
+        if spec is None:
+            continue
+        target = {"fields": list(spec["inputs"])}
+        current = tool.input_schema or {}
+        if current == target:
+            continue
+        if not apply:
+            count += 1
+            continue
+        merged = _merge_input_schema(current, target)
+        if merged == current:
+            continue
+        tool.input_schema = merged
+        tool.revision += 1
+        count += 1
+    if apply:
+        session.flush()
+    return count
+
+
+def _merge_input_schema(current: dict, target: dict) -> dict:
+    """按字段名合并两个 input_schema。
+
+    已登记字段保留库里的类型与约束，只把新规格里新增的字段补进去；
+    必填标志取两者中更严的那个（原来必填的不能变成选填）。
+    """
+    cur_fields = (current or {}).get("fields") or []
+    tgt_fields = (target or {}).get("fields") or []
+    cur_by_name = {f.get("field"): f for f in cur_fields if f.get("field")}
+    out: list[dict] = []
+    for tf in tgt_fields:
+        name = tf.get("field")
+        if not name:
+            continue
+        cf = cur_by_name.get(name)
+        if cf is None:
+            out.append(dict(tf))
+            continue
+        merged = dict(cf)
+        merged["required"] = bool(cf.get("required")) or bool(tf.get("required"))
+        if not merged.get("constraint"):
+            merged["constraint"] = tf.get("constraint", "")
+        out.append(merged)
+    # 库里有、规格里没有的字段保留在末尾：可能是该库特有的扩展。
+    tgt_names = {f.get("field") for f in tgt_fields}
+    for cf in cur_fields:
+        if cf.get("field") and cf.get("field") not in tgt_names:
+            out.append(dict(cf))
+    return {"fields": out}
 
 
 __all__ = ["REPRO_FIELDS", "get_tool", "latest_tool_version",

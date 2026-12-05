@@ -441,3 +441,133 @@ def test_autonomy_does_not_push_draft_task(client, session):
 
     assert advance_to_running(session, task_id) == "draft"
     assert _status(session, task_id) == "draft"
+
+
+# ---------- 返工上限不得被自动派发架空 ----------
+
+def test_rework_limit_blocks_task_and_is_not_auto_dispatched(client, session):
+    """返工轮次用尽后，任务停下且不再被自动派发复活。
+
+    这是实测踩到的坑：派发层复用原作业时把 state 从 cancelled 拉回
+    pending、又把 max_attempts 抬高，返工上限因此形同虚设 —— 脏任务
+    的 attempt 一路涨到二百多轮，永远领得到、永远跑不完，且排在别的
+    项目的正常作业前面把 worker 饿死。
+    """
+    from packages.adapters.worker import Worker
+    from packages.db.models import Job, Task
+    from packages.shared.autonomy import (
+        REWORK_LIMIT_MARKER,
+        REWORK_ROUND_LIMIT,
+        requeue_job,
+    )
+    from packages.shared.scheduler import pending_task_ids
+
+    bad = dict(SIM_PARAMS)
+    bad["modulations"] = ["QPSK"]
+    _pid, task_id, _criterion = _setup_task(client, session, key="AUTO-LIMIT",
+                                             inputs=bad)
+    _queue(session, task_id)
+    job_id = _make_job(session, task_id)
+    session.commit()
+
+    # 真跑一次失败：任务进 rework，作业被自动放回队列。
+    failed = Worker(worker_id="autonomy-limit-1").run_job(session, job_id)
+    session.commit()
+    assert failed.status == "failed"
+    assert _status(session, task_id) == "rework"
+
+    # 把 attempt 顶到上限，模拟返工轮次用尽。
+    job = session.execute(
+        select(Job).where(Job.task_id == task_id)).scalars().one()
+    job.attempt = REWORK_ROUND_LIMIT
+    job.max_attempts = REWORK_ROUND_LIMIT
+    session.flush()
+    assert requeue_job(session, task_id, reason="参数错") is False
+    session.commit()
+
+    task = session.get(Task, task_id)
+    assert task.status == "blocked"
+    assert REWORK_LIMIT_MARKER in (task.block_reason or "")
+    assert job.state == "cancelled", "超限后作业必须保持取消态"
+
+    # 自动派发不得再把它捡起来。
+    assert task_id not in pending_task_ids(session)
+
+
+def test_dispatch_does_not_revive_cancelled_job(client, session):
+    """派发落位不得复活已取消的作业。"""
+    from packages.db.models import Job, Task
+    from packages.shared.errors import ApiError
+    from packages.shared.scheduler import dispatch_and_place
+
+    _pid, task_id, _criterion = _setup_task(client, session, key="AUTO-REVIVE")
+    _queue(session, task_id)
+    job_id = _make_job(session, task_id)
+    session.commit()
+
+    job = session.execute(
+        select(Job).where(Job.task_id == task_id)).scalars().one()
+    job.state = "cancelled"
+    # 任务退回 ready：派发落位接受 ready/blocked/draft 三态。
+    task = session.get(Task, task_id)
+    task.status = "ready"
+    task.revision += 1
+    session.commit()
+
+    with pytest.raises(ApiError) as exc:
+        dispatch_and_place(session, task_id, actor_id="service:scheduler")
+    assert "已取消" in str(exc.value)
+
+    job = session.execute(
+        select(Job).where(Job.task_id == task_id)).scalars().one()
+    assert job.state == "cancelled", "作业不得被复活"
+    assert _status(session, task_id) != "queued"
+
+
+def test_manual_dispatch_keeps_attempt_above_history(client, session):
+    """人工改派不得把 attempt 压回历史运行记录之下。
+
+    运行记录以 (task_id, attempt) 唯一。改派把 attempt 归零后，下一次
+    领取建出的运行记录会与历史撞唯一约束 —— 作业领得到，却交不了结果。
+    这是实测踩到的坑：改派后任务一直停在 running，worker 日志报唯一
+    约束冲突。
+    """
+    from packages.db.models import Job, Run
+    from packages.db.models import Task
+    from packages.shared.core import new_id, now
+
+    _pid, task_id, _criterion = _setup_task(client, session, key="AUTO-ATT")
+    _queue(session, task_id)
+    job_id = _make_job(session, task_id)
+    session.commit()
+
+    # 造出三轮历史运行记录：attempt 1、2、3。
+    job = session.execute(
+        select(Job).where(Job.task_id == task_id)).scalars().one()
+    for attempt in (1, 2, 3):
+        session.add(Run(
+            run_id=new_id("run_"), task_id=task_id, job_id=job_id,
+            attempt=attempt, tool_id="tool_comm_sim", tool_version="1.0.0",
+            tool_version_id="tv_comm_sim", runtime_digest="sha256:x",
+            rng_algorithm="PCG64", seed=1, input_digests=[], exit_code=1,
+            failure_reason="nonzero_exit", retryable=True, output_refs=[],
+            validation_results=[], duration_ms=1, started_at=now(),
+            finished_at=now(), created_at=now()))
+    job.attempt = 3
+    job.state = "cancelled"
+    job.max_attempts = 3
+    session.flush()
+
+    # 人工改派。
+    resp = client.post("/api/v1/tasks/%s/dispatch" % task_id, headers=as_(PM),
+                        json={"agent_id": COMM, "expected_revision":
+                              session.get(Task, task_id).revision,
+                              "reason": "解阻重跑"})
+    assert resp.status_code == 200, resp.text
+    session.expire_all()
+
+    job = session.execute(
+        select(Job).where(Job.task_id == task_id)).scalars().one()
+    assert job.state == "pending"
+    assert job.attempt >= 3, "attempt 必须高于历史运行记录的最大 attempt"
+    assert job.max_attempts > job.attempt, "上限必须够再领一次"

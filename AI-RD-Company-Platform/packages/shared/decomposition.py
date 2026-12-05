@@ -115,29 +115,104 @@ TOOL_PARAM_DEFAULTS: dict[str, dict[str, Any]] = {
         "seed": 20260101,
     },
     # 电源域阻抗与去耦：叠层、平面回流电感、去耦网络与负载模型。
-    # 缺省值取一组物理上自洽的叠层，扫描区间覆盖登记频段。
+    #
+    # 缺省值必须与**工具包的归一化层口径**一致，缺一个字段就是一次
+    # 运行失败。归一化层（toolpacks/spice_pd/normalize.py）读的是工程
+    # 口径：叠层要带 type 才知道哪层是导体，频段键是 f_min/f_max/points，
+    # 长度单位是毫米。
+    #
+    # 缺省叠层取四层板（L1/D1/L3/D2/L5，铜 35um，介质 FR4 0.2mm）——
+    # 与需求侧的典型 PDN 评估一致，且物理自洽：平面电容、回路电感、
+    # 抗谐振位置都能落在合理量级。扫描区间覆盖登记频段（1e5~1e9），
+    # 点数不低于工具的 MIN_POINTS（1024），否则抗谐振峰会被网格漏掉。
     "tool_spice_pd": {
-        "stackup": [
-            {"layer": "signal", "thickness_m": 3.5e-05,
-             "dielectric_constant": 4.4},
-            {"layer": "plane", "thickness_m": 3.5e-05,
-             "dielectric_constant": 4.4},
-        ],
-        "package_ref": "builtin:package_model",
+        "stackup": {
+            "board_outline_mm": [100, 80],
+            "layer_count": 4,
+            "copper_layers": ["L1", "L3", "L5"],
+            "dielectric": {"material": "FR4", "er": 4.5, "tan_d": 0.02},
+            "layers": [
+                {"name": "L1", "type": "copper", "thickness_um": 35,
+                 "role": "signal_power"},
+                # 介质层必须逐层写 tan_d：归一化层读的是层条目自身的
+                # tan_d，不回退去读叠层级的 dielectric 对象。层条目里
+                # 缺这一项，损耗角就成了 0，导体损耗全部丢失，
+                # 抗谐振位置与阻抗结论都会偏。
+                {"name": "D1", "type": "fr4", "thickness_mm": 0.2,
+                 "er": 4.5, "tan_d": 0.02},
+                {"name": "L3", "type": "copper", "thickness_um": 35,
+                 "role": "plane"},
+                {"name": "D2", "type": "fr4", "thickness_mm": 0.2,
+                 "er": 4.5, "tan_d": 0.02},
+                {"name": "L5", "type": "copper", "thickness_um": 35,
+                 "role": "plane"},
+            ],
+            # 12 颗 0.3mm 地过孔：板边四周与芯片下方 ±5mm 范围内。
+            "ground_vias": {
+                "diameter_mm": 0.3,
+                "coordinates_mm": [
+                    [5, 5], [5, 40], [5, 75],
+                    [45, 5], [45, 75],
+                    [95, 5], [95, 40], [95, 75],
+                    [50, 35], [50, 40], [50, 45],
+                    [30, 40],
+                ],
+            },
+            # VRM 连接过孔：激励端口 (10mm, 10mm)。
+            "vrm_connection_via": {"coordinate_mm": [10, 10],
+                                   "diameter_mm": 0.3},
+            "l3_traces": [
+                {"layer": "L3", "start_mm": [30, 40], "end_mm": [50, 38],
+                 "width_mm": 0.5},
+                {"layer": "L3", "start_mm": [50, 35], "end_mm": [48, 40],
+                 "width_mm": 0.5},
+            ],
+            "ports": {
+                "excitation": {"name": "VRM_PORT", "coordinate_mm": [10, 10],
+                               "diameter_mm": 0.6, "pad_diameter_mm": 1.2,
+                               "antipad_diameter_mm": 1.6},
+                "observation": {"name": "CHIP_PORT", "coordinate_mm": [50, 40],
+                                "diameter_mm": 0.6, "pad_diameter_mm": 1.2,
+                                "antipad_diameter_mm": 1.6},
+            },
+            "vrm_source": {"series_r_ohm": 0.5, "series_l_nH": 2.2,
+                           "model": "series_rl"},
+        },
+        "package_ref": "selfbuilt://pdn_pkg_default_v1",
+        # 去耦网络：2 组各 4 颗 10uF（ESR 20mΩ、ESL 0.5nH），另 2 颗
+        # 100nH 电感在 VRM 出口（串联在供电路径上，不并到节点）。
         "decoupling": [
-            {"capacitance_f": 1.0e-06, "esl_h": 1.0e-9, "esr_ohm": 0.01},
-            {"capacitance_f": 2.2e-08, "esl_h": 4.0e-9, "esr_ohm": 0.02},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 47, "y": 38, "span": ["L1", "L3"]},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 53, "y": 38, "span": ["L1", "L3"]},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 47, "y": 42, "span": ["L1", "L3"]},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 53, "y": 42, "span": ["L1", "L3"]},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 46, "y": 37, "span": ["L1", "L3"]},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 54, "y": 37, "span": ["L1", "L3"]},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 46, "y": 43, "span": ["L1", "L3"]},
+            {"type": "capacitor", "value_uF": 10, "esr_ohm": 0.02,
+             "esl_nH": 0.5, "x": 54, "y": 43, "span": ["L1", "L3"]},
+            {"type": "inductor", "value_nH": 100, "quantity": 2,
+             "location": "VRM出口"},
         ],
-        "load_ref": "builtin:load_model",
-        "freq_range": {"start_hz": 1.0e4, "stop_hz": 1.0e9,
-                       "points": 240},
+        "load_ref": "selfbuilt://pdn_load_default_v1",
+        "load": {"model": "current_source", "current_a": 10.0},
+        # 登记频段是**计算域**（判据 scan_covers_registered_band 要求覆盖
+        # 1e5~1e9 Hz）；交付扫描域由需求给定（10MHz~2GHz 200 点）。
+        # 两者分开写，不能混成一个。
+        "freq_range": {"f_min_hz": 1.0e5, "f_max_hz": 1.0e9,
+                       "points": 1024},
+        "delivery_freq_range": {"f_min_hz": 1.0e7, "f_max_hz": 2.0e9,
+                                "points": 200},
         "connection_ohm": 0.005,
-        "length_m": 0.05,
-        "width_m": 0.002,
-        "plane_loop_inductance_h": 4.0e-10,
-        "loop_inductance_h": 1.5e-9,
         "ripple_limit_v": 0.05,
-        "load": {"resistance_ohm": 3.0, "inductance_h": 1.2e-6},
+        "target_impedance": {"r_target_ohm": 0.05, "value_uF": 10},
         "seed": 20260101,
     },
     # 综合布局布线：工艺角集合与综合策略。
@@ -205,6 +280,219 @@ _GENERIC_DEFAULTS = {
     "布尔": False,
     "枚举": "",
 }
+
+# 跨任务参数引用的形态。
+#
+# 模型分解出一个需求时，会把「先建模、再扫描、再出报告」拆成多个任务。
+# 后面的任务通常不需要重复给出建模任务已经算出的参数，模型就写
+# `{"ref": "<前置任务的键>/<字段名>", "reuse": true}` 表示「沿用前置
+# 任务的这个字段」。
+#
+# 但工具进程是独立的：它只看得到自己那一份入参，看不到前置任务的
+# 产出物。所以这个引用必须在**平台侧**解引用 —— 分解时就把前置任务
+# 的参数抄进后续任务的入参，工具进程收到的就是一份完整的参数。
+#
+# 引用里的任务键是**模型给的键**（如 "stackup_port_model"），而落库的
+# 任务键带前缀（"RV1-stackup_port_model"）。所以解析时两种都认。
+#
+# `model_ref` 是模型常用的另一种写法：它指向**模型文件**（如
+# "PDN_with_decoupling.tool_spice_pd"），意思与 "ref" 相同 —— 沿用某个
+# 前置任务算出的那一份模型。原先不认这个键，于是模型写的引用被当成
+# 普通字符串留在入参里，工具拿到的叠层里没有层定义，任务必然失败。
+_REF_KEYS = ("ref", "reuse_from", "source", "inherit_from", "model_ref")
+
+# 引用里可以显式给出的字段名。`name` 也算 —— 模型有时用它代替 `field`。
+_REF_FIELD_KEYS = ("field", "name")
+
+
+def _is_ref_holder(value: Any) -> bool:
+    """这个值是不是一个「引用持有者」（而非真正的参数值）。"""
+    if not isinstance(value, dict):
+        return False
+    for key in _REF_KEYS:
+        if key in value and isinstance(value.get(key), str):
+            return True
+    return False
+
+
+def _parse_ref(value: dict) -> tuple[str, str] | None:
+    """解析引用持有者，返回 (引用串, 字段名)。
+
+    支持三种写法：
+    - "stackup_port_model/stackup"    —— 任务键/字段名
+    - "stackup_port_model"            —— 只有任务键，字段名由调用方定
+    - {"ref": "..."} 里另有 "field"   —— 显式给字段名
+    """
+    ref = None
+    for key in _REF_KEYS:
+        if isinstance(value.get(key), str):
+            ref = value[key]
+            break
+    if not ref:
+        return None
+    field = None
+    for key in _REF_FIELD_KEYS:
+        if isinstance(value.get(key), str) and value.get(key):
+            field = value[key]
+            break
+    if "/" in ref:
+        task_key, _, tail = ref.partition("/")
+        field = field or tail
+    else:
+        task_key = ref
+    if not task_key:
+        return None
+    return (task_key, str(field or ""))
+
+
+def _ref_stem(ref: str) -> str:
+    """引用串里的「名字」部分。
+
+    模型文件名的形态是 "PDN_with_decoupling.tool_spice_pd" —— 后缀是工具
+    标识，不是名字的一部分。去掉后缀才可能与任务键或模型名对上。
+    """
+    base = ref.split("/")[0].strip()
+    if "." in base:
+        base = base.split(".")[0]
+    return base
+
+
+def _find_producer(producers: dict[str, dict[str, Any]],
+                   ref: str, field: str = "") -> str | None:
+    """在已登记的前置任务里找到引用指向的那一个。
+
+    三种匹配：
+    1. 直接按任务键命中（模型键或落库键）。
+    2. 引用是模型文件名时，按名字去掉后缀再命中任务键。
+    3. 前置任务的入参里提到了这个名字（package_ref 里写「模型文件
+       XXX」）—— 模型文件名形态只能这样对上。
+
+    第 3 种匹配里优先选**带有目标字段**的那个：同一个模型名可能出现在
+    多个任务的入参里，但只有真正算出了那份模型的任务才有那个字段。
+
+    找不到就返回 None：绝不替模型编一个来源。
+    """
+    base = ref.split("/")[0].strip()
+    if base in producers:
+        return base
+    stem = _ref_stem(ref)
+    if stem and stem in producers:
+        return stem
+    if not stem or len(stem) < 4:
+        return None
+    fallback: str | None = None
+    for key, source in producers.items():
+        if not isinstance(source, dict):
+            continue
+        hit = False
+        for value in source.values():
+            if isinstance(value, str) and stem in value:
+                hit = True
+                break
+        if not hit:
+            continue
+        if field and field in source:
+            return key
+        if fallback is None:
+            fallback = key
+    return fallback
+
+
+def _resolve_ref_holder(key: str, value: dict,
+                        producers: dict[str, dict[str, Any]]
+                        ) -> tuple[Any, str | None]:
+    """解一个引用持有者。返回 (值, 失败原因)。
+
+    引用指向的字段名取自引用串本身；没写字段名时按**当前字段名**取
+    —— "stackup" 里写 {"ref": "某任务"}，意思就是沿用那个任务的
+    stackup。
+    """
+    parsed = _parse_ref(value)
+    if parsed is None:
+        return None, "引用写法无法解析"
+    ref, field = parsed
+    source_key = _find_producer(producers, ref, field or key)
+    if source_key is None:
+        return None, "引用了不存在的前置任务或模型"
+    source = producers[source_key]
+    if field:
+        if field not in source:
+            return None, "前置任务没有字段 " + field
+        return source[field], None
+    if key in source:
+        return source[key], None
+    return None, "前置任务没有字段 " + key
+
+
+def _resolve_nested_refs(key: str, value: dict,
+                         producers: dict[str, dict[str, Any]]
+                         ) -> tuple[Any, list[str]]:
+    """解嵌在字段内部的引用。
+
+    模型常写 {"stackup": {"model_ref": "XXX", "board_size_m": [...]}}：
+    叠层本身来自前置任务的模型，本地那几个键是对它的补充或覆盖。
+
+    解法是「以引用源为底，本地键覆盖其上」—— 本地显式给的参数优先，
+    没给的沿用前置任务算出的那份模型。
+    """
+    problems: list[str] = []
+    ref_keys = [k for k in value
+                if k in _REF_KEYS and isinstance(value.get(k), str)]
+    if not ref_keys:
+        return value, problems
+    ref_key = ref_keys[0]
+    base, problem = _resolve_ref_holder(key, value, producers)
+    if problem is not None:
+        problems.append(problem)
+        return value, problems
+    if not isinstance(base, dict):
+        # 引用源不是对象，无法与本地键合并 —— 整段取引用源。
+        return base, problems
+    merged = dict(base)
+    for k, v in value.items():
+        if k == ref_key:
+            continue
+        merged[k] = v
+    return merged, problems
+
+
+def _resolve_task_refs(merged: dict[str, Any],
+                       producers: dict[str, dict[str, Any]]
+                       ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """把入参里的跨任务引用解成实际参数值。
+
+    producers 是「模型键 → 该任务的已合并入参」的映射，按任务在分解
+    数组里的先后顺序累积。解引用只认**已经出现过的**前置任务 ——
+    模型给的后续任务引用前置任务，前置任务一定在数组里更靠前。
+
+    解不出来的引用**原样保留**：不猜、不填缺省值。留一个引用形状的
+    值让工具自己报错，比平台替模型编一个值更诚实 —— 编出来的值会
+    让分析结果看着有模有样，实际全是错的。
+    """
+    resolved: dict[str, Any] = {}
+    unresolved: list[dict[str, Any]] = []
+    for key in list(merged.keys()):
+        value = merged[key]
+        if isinstance(value, dict):
+            if _is_ref_holder(value):
+                new_value, problem = _resolve_ref_holder(key, value,
+                                                         producers)
+                if problem is not None:
+                    unresolved.append({"field": key,
+                                       "ref": _parse_ref(value)[0],
+                                       "reason": problem})
+                    resolved[key] = value
+                    continue
+                resolved[key] = new_value
+                continue
+            new_value, problems = _resolve_nested_refs(key, value, producers)
+            for problem in problems:
+                unresolved.append({"field": key, "ref": "",
+                                   "reason": problem})
+            resolved[key] = new_value
+            continue
+        resolved[key] = value
+    return resolved, unresolved
 
 # 模型输出的 schema。任务数组的字段与本模块的校验一一对应。
 DECOMPOSITION_SCHEMA: dict[str, Any] = {
@@ -349,7 +637,49 @@ def _tool_block(tool: Tool) -> str:
     return "\n".join(lines)
 
 
-def build_prompt(rv: RequirementVersion,
+def _clarification_block(session: Session,
+                        rv: RequirementVersion) -> list[str]:
+    """CEO 答复过的澄清 —— 需求里唯一确定性的参数来源。
+
+    叠层、过孔坐标、去耦容值、VRM 源阻抗这些精确数字全在答复里。
+    不把它们写进提示词，模型就只能按自己的理解瞎猜，猜错的参数
+    （过孔坐标、容值、源模型）会让下游工具的结论彻底失真，而失败原因
+    落在工具上，很难回溯到「答复没进提示词」这一步。
+
+    答复存在 `clarification` 表里（按 direction 关联），不在需求版本的
+    assumptions 上 —— 之前读错了地方，提示词里从来没有答复。
+    """
+    from packages.db.models import Clarification, Direction
+
+    direction_id = session.execute(
+        select(Direction.direction_id)
+        .where(Direction.project_id == rv.project_id)
+        .order_by(Direction.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+    if direction_id is None:
+        return []
+
+    rows = session.execute(
+        select(Clarification.question, Clarification.answer)
+        .where(Clarification.direction_id == direction_id,
+               Clarification.answer.isnot(None))
+        .order_by(Clarification.created_at)
+    ).all()
+    if not rows:
+        return []
+
+    lines = ["CEO 已确认的澄清答复（参数必须逐字照抄，不得改写或推测）："]
+    for i, (question, answer) in enumerate(rows, start=1):
+        question = str(question or "").strip()
+        answer = str(answer or "").strip()
+        if not answer:
+            continue
+        lines.append("  %d. 问：%s" % (i, question))
+        lines.append("     答：%s" % answer)
+    return lines if len(lines) > 1 else []
+
+
+def build_prompt(session: Session, rv: RequirementVersion,
                  criteria: list[AcceptanceCriterion],
                  tools: list[Tool],
                  capabilities: list[str]) -> str:
@@ -361,6 +691,8 @@ def build_prompt(rv: RequirementVersion,
             for d in rv.deliverables))
     if rv.constraints:
         parts.append("约束：%s" % rv.constraints)
+
+    parts.extend(_clarification_block(session, rv))
 
     if criteria:
         parts.append("验收项：")
@@ -386,12 +718,41 @@ def build_prompt(rv: RequirementVersion,
         "判定所需量级时误码率判定会在容差边界上抖动，任务会反复返工。"
         "rationale、ebn0_convention、q_function_convention 每项不超过 60 字 —— "
         "写长了 JSON 会被截断，整批分解作废。")
+    parts.append(
+        "沿用前置任务的参数时，写成 {\"ref\": \"<前置任务键>\"} 或 "
+        "{\"ref\": \"<前置任务键>/<字段名>\"}；指向前置任务的模型文件时"
+        "写 {\"model_ref\": \"<模型文件名>\"}（模型文件名形如 "
+        "XXX.tool_xxx）。引用可以嵌在字段内部，此时该字段的其余键是对"
+        "被引用模型的补充或覆盖。**不要把参考信息写成普通文本** —— "
+        "写成纯字符串后平台无法解析，工具拿到的参数是空的。")
     parts.append("输出必须严格用下面的字段名，不要改写或简写：\n"
                  + OUTPUT_TEMPLATE)
     return "\n\n".join(parts)
 
 
 # ---------- 校验 ----------
+
+def _pick_registered(tool_ids: list[str], tools_by_id: dict[str, Tool],
+                     proposed: dict[str, Any]) -> dict[str, Any]:
+    """只取登记过的输入字段。
+
+    登记之外的字段一律丢掉 —— 工具入口按 input_schema 校验，未登记
+    的字段会让整份入参被判非法。丢掉之前先解引用，所以这一步只做
+    「筛字段」。
+    """
+    picked: dict[str, Any] = {}
+    for tool_id in tool_ids:
+        tool = tools_by_id.get(tool_id)
+        if tool is None:
+            continue
+        for f in (tool.input_schema or {}).get("fields") or []:
+            name = f.get("field")
+            if not name or name in picked:
+                continue
+            if name in proposed:
+                picked[name] = proposed[name]
+    return picked
+
 
 def _merged_inputs(tool_ids: list[str], tools_by_id: dict[str, Tool],
                    proposed: dict[str, Any]) -> dict[str, Any]:
@@ -408,7 +769,8 @@ def _merged_inputs(tool_ids: list[str], tools_by_id: dict[str, Tool],
             if not name:
                 continue
             if name in proposed:
-                merged[name] = _bounded(name, proposed[name])
+                merged[name] = _merge_default(name, defaults.get(name),
+                                              proposed[name])
                 continue
             if name in defaults:
                 merged[name] = defaults[name]
@@ -426,6 +788,28 @@ def _merged_inputs(tool_ids: list[str], tools_by_id: dict[str, Tool],
         if required:
             merged["n_samples"] = max(int(merged["n_samples"]), required)
     return merged
+
+
+def _merge_default(name: str, default: Any, proposed: Any) -> Any:
+    """缺省值与模型给的参数合并。
+
+    **只有叠层按键合并**（缺省作底、模型给的键覆盖其上）。模型常给一个
+    「残缺的对象参数」—— 叠层里只写了板尺寸与几处覆盖，层定义、过孔、
+    端口指望平台补齐；整体替换会把缺省里的层定义全丢掉，工具拿到的
+    叠层没有介质层，直接失败。
+
+    其余对象字段不合并：同一物理量常有别名键（频段的 f_min_hz 与
+    start_hz、容值的 value_uF 与 capacitance_f），把两套键混在一起，
+    归一化层按固定优先级读到的可能是缺省那一套 —— 需求给的频段会被
+    悄悄换成登记频段。数组也不合并：去耦支路清单是并列的整体，逐项
+    合并会多出模型没要求的支路。
+    """
+    if name == "stackup" and isinstance(default, dict) \
+            and isinstance(proposed, dict):
+        merged = dict(default)
+        merged.update(proposed)
+        return merged
+    return _bounded(name, proposed)
 
 
 def _bounded(name: str, value: Any) -> Any:
@@ -605,7 +989,7 @@ def decompose_requirement(session: Session, requirement_version_id: str, *,
     capabilities = _capability_set(
         _profiles_of(session, list(active.keys())))
 
-    prompt = build_prompt(rv, criteria, tools, capabilities)
+    prompt = build_prompt(session, rv, criteria, tools, capabilities)
 
     from packages.adapters.model_client import ModelRequest, invoke_model
 
@@ -649,6 +1033,9 @@ def decompose_requirement(session: Session, requirement_version_id: str, *,
     created: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     key_to_task_id: dict[str, str] = {}
+    # 模型键 → 该任务的已合并入参。跨任务引用从这里取值。
+    producers: dict[str, dict[str, Any]] = {}
+    unresolved_refs: list[dict[str, Any]] = []
 
     for index, spec in enumerate(payload["tasks"], start=1):
         if not isinstance(spec, dict):
@@ -688,7 +1075,16 @@ def decompose_requirement(session: Session, requirement_version_id: str, *,
         title = str(spec.get("title") or model_key).strip()[:200] or model_key
         inputs = spec.get("inputs")
         inputs = inputs if isinstance(inputs, dict) else {}
-        merged = _merged_inputs(runnable, tools_by_id, inputs)
+
+        # 跨任务参数引用解引用。前置任务的参数由模型键索引。
+        #
+        # 顺序要紧：**先解引用、再与缺省合并**。反过来的话，缺省的叠层
+        # 会把引用来的那份真叠层整个顶掉 —— 引用解了等于没解。
+        proposed = _pick_registered(runnable, tools_by_id, inputs)
+        proposed, unresolved = _resolve_task_refs(proposed, producers)
+        for item in unresolved:
+            unresolved_refs.append(dict(item, task_key=model_key))
+        merged = _merged_inputs(runnable, tools_by_id, proposed)
 
         depends = spec.get("depends_on_indexes") or []
         dep_ids = [key_to_task_id[i] for i in depends
@@ -704,6 +1100,10 @@ def decompose_requirement(session: Session, requirement_version_id: str, *,
             required_capabilities=caps, required_tools=runnable,
             required_data_level="internal")
         key_to_task_id[index] = task.task_id
+        # 登记为可被后续任务引用的参数来源。模型键与落库键都登记：
+        # 引用可能写「stackup_port_model」也可能写「RV1-stackup_port_model」。
+        producers[model_key] = merged
+        producers[key] = merged
         created.append({"task_id": task.task_id, "key": key,
                         "tools": runnable, "capabilities": caps})
 
@@ -720,6 +1120,9 @@ def decompose_requirement(session: Session, requirement_version_id: str, *,
         "status": "decomposed",
         "task_ids": [c["task_id"] for c in created],
         "skipped": skipped,
+        # 没能解开的跨任务引用。留着不动比替模型编一个值诚实 ——
+        # 但必须登记出来，否则人看不到「这个任务的入参还是引用形状」。
+        "unresolved_refs": unresolved_refs,
         "model_profile_id": result.model_profile_id,
         "model_id": result.model_id,
         "invocation_id": result.invocation_id,
@@ -748,7 +1151,8 @@ def decompose_requirement(session: Session, requirement_version_id: str, *,
     return {"status": "decomposed",
             "requirement_version_id": rv.requirement_version_id,
             "task_ids": [c["task_id"] for c in created],
-            "tasks": created, "skipped": skipped}
+            "tasks": created, "skipped": skipped,
+            "unresolved_refs": unresolved_refs}
 
 
 def pending_requirement_versions(session: Session,

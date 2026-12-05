@@ -462,13 +462,39 @@ def place(session: Session, *, task: DispatchTask, candidate: Candidate,
     if t.status not in ("ready", "blocked", "draft"):
         raise ApiError("CONFLICT", "任务当前状态不可派发: " + t.status,
                        {"task_id": t.task_id, "status": t.status})
+
+    # 派发前解引用入参里的跨任务引用。
+    #
+    # 分解时只解得开同一批任务里的引用；跨批次的引用（模型在前一批
+    # 产出的模型，后续批次再引用）要等到派发时前置任务已 accepted
+    # 才解得开。解不开的引用原样保留 —— 让工具照原样报错，比平台
+    # 替模型编一个值诚实。
+    from packages.shared.references import apply_resolved_inputs
+
+    apply_resolved_inputs(session, t)
+
+    # 一个任务只对应一个作业（job 表对 task_id 建有唯一约束）。
+    # 返工重派时复用原作业并把它放回队列，而不是新建第二个作业 ——
+    # 新建会撞唯一约束，返工的轮次也就永远排不上队。
+    existing = session.execute(
+        select(Job).where(Job.task_id == t.task_id)).scalars().first()
+    if existing is not None and existing.state == "cancelled":
+        # 作业已取消（终态）。cancelled 意味着「不再自动重试，等人处理」，
+        # 复活它就是推翻这个决定 —— 返工上限因此形同虚设：作业被拉回
+        # pending、attempt 再涨一格，脏任务会永远返工下去。
+        #
+        # job 表对 task_id 有唯一约束，不能另建一条。任务保持 blocked，
+        # 交由人工改派（人工改派端点走的是另一条建作业路径，不受此限）。
+        raise ApiError("CONFLICT", "作业已取消，需人工改派才能重跑: " + existing.job_id,
+                       {"task_id": t.task_id, "job_id": existing.job_id,
+                        "job_state": "cancelled"})
+
     from_owner = t.owner_agent_id
     t.owner_agent_id = candidate.agent_id
     t.status = "queued"
     t.revision += 1
     t.updated_at = now()
     session.flush()
-
     if required_tool_id is None:
         allowed = list(t.allowed_tools or [])
         required_tool_id = allowed[0] if allowed else None
@@ -477,11 +503,6 @@ def place(session: Session, *, task: DispatchTask, candidate: Candidate,
         # 版本（run.tool_version_id 是非空外键），领取阶段即失败。
         required_tool_version = _resolve_tool_version(session, required_tool_id)
 
-    # 一个任务只对应一个作业（job 表对 task_id 建有唯一约束）。
-    # 返工重派时复用原作业并把它放回队列，而不是新建第二个作业 ——
-    # 新建会撞唯一约束，返工的轮次也就永远排不上队。
-    existing = session.execute(
-        select(Job).where(Job.task_id == t.task_id)).scalars().first()
     if existing is not None:
         existing.state = "pending"
         existing.required_tool_id = required_tool_id or existing.required_tool_id
@@ -489,6 +510,17 @@ def place(session: Session, *, task: DispatchTask, candidate: Candidate,
                                           or existing.required_tool_version)
         # 尝试次数不回退 —— 运行记录以 (task_id, attempt) 唯一。
         # 放宽上限，让返工轮次真的能再领一次。
+        #
+        # attempt 还要高于历史运行记录的最大 attempt：作业的 attempt 一旦
+        # 被别的路径压低过（历史上的人工改派就会），下一次领取建出的
+        # 运行记录会与历史撞 (task_id, attempt) 唯一约束 —— 作业领得到，
+        # 却交不了结果。
+        from packages.db.models import Run as RunModel
+
+        last_run_attempt = session.execute(
+            select(func.max(RunModel.attempt)).where(RunModel.task_id == t.task_id)
+        ).scalar() or 0
+        existing.attempt = max(int(existing.attempt or 0), int(last_run_attempt))
         existing.max_attempts = max(int(existing.max_attempts or 3),
                                     int(existing.attempt or 0) + 1)
         existing.not_before = now()
@@ -636,13 +668,18 @@ def pending_task_ids(session: Session, project_id: str | None = None) -> list[st
     """待调度任务按优先级与入队时间排序（11 文档第四章）。
 
     优先级覆盖：priority 数值小者优先；优先级相同时入队更久者优先。
+
+    因返工轮次用尽而停下的任务不在此列 —— 它们只能由人显式解阻。
+    把它们排进队列只会让调度器每轮都撞一次派发失败，白白刷屏。
     """
     from packages.db.models import Task as TaskModel
+    from packages.shared.autonomy import rework_limit_reached
 
     stmt = select(TaskModel).where(TaskModel.status.in_(["ready", "blocked", "draft"]))
     if project_id:
         stmt = stmt.where(TaskModel.project_id == project_id)
-    rows = list(session.execute(stmt).scalars())
+    rows = [t for t in session.execute(stmt).scalars()
+            if not rework_limit_reached(t)]
     ordered = order_tasks_for_dispatch([
         (int(t.priority if t.priority is not None else 100),
          as_utc(t.created_at).timestamp() if t.created_at else 0.0, t)

@@ -42,6 +42,13 @@ def get_engine(url: str | None = None) -> Engine:
         def _fk_on(dbapi_conn, _rec):
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
+            # 本地三服务（api / worker / scheduler）共享同一个 SQLite 文件。
+            # 默认的 rollback journal 下，写锁会挡住所有读请求，worker 又会在
+            # 整个工具子进程执行期间持有写事务 —— 表现为 api 全线 500
+            # 「database is locked」。WAL 允许「一写多读」并发，busy_timeout
+            # 让写方排队而不是立刻报错。
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA busy_timeout=30000")
             cur.close()
 
     if url is None:

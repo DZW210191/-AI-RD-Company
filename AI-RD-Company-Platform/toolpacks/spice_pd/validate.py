@@ -54,11 +54,21 @@ REGISTERED_BAND = (1e5, 1e9)
 
 
 def judge_input_model(stackup, network, load, width_m: float,
-                      length_m: float, connection_ohm: float) -> dict:
+                      length_m: float, connection_ohm: float,
+                      *, expect_decoupling: bool = True) -> dict:
     """输入模型自洽。
 
     叠层各层厚度与介电常数非负（登记册输入约束）；去耦网络至少有一
     支启用；平面几何尺寸为正；负载电流为正；连接阻抗非负。
+
+    **「去耦网络没有启用任何支路」不是输入不自洽** —— 按 MODEL-02，
+    去耦前基线模型就是「把 10uF 电容阵列移除」，此时只剩 VRM 出口的
+    串联电感，没有电容支路。把它判成输入不可信，会让合法的基线扫描
+    永远跑不过 —— 而基线正是去耦前后对比的那一列数据。
+
+    所以「有没有电容支路」由调用方按扫描目的告知（`expect_decoupling`）：
+    去耦后模型要求有支路，基线模型不要求。支路存在时仍然要逐支核对
+    容值、ESL、ESR 合法。
     """
     problems: list[str] = []
     for layer in stackup.layers:
@@ -66,7 +76,7 @@ def judge_input_model(stackup, network, load, width_m: float,
             problems.append("%s 厚度为负" % layer.name)
         if layer.eps_r < 0:
             problems.append("%s 介电常数为负" % layer.name)
-    if not any(cap.enabled for cap in network.caps):
+    if expect_decoupling and not any(cap.enabled for cap in network.caps):
         problems.append("去耦网络没有启用任何支路")
     for cap in network.caps:
         if cap.capacitance_f <= 0:
@@ -86,6 +96,7 @@ def judge_input_model(stackup, network, load, width_m: float,
         detail={"problems": problems,
                 "n_layers": len(stackup.layers),
                 "n_caps": len(network.caps),
+                "expect_decoupling": bool(expect_decoupling),
                 "load_current_a": load.current_a})
 
 

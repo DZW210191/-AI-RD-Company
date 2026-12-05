@@ -27,6 +27,39 @@ from packages.shared.errors import ApiError
 from packages.shared.projects import transition_task
 from packages.shared.state_machine import TASK_TRANSITIONS
 
+# 返工轮次上限。超过就把任务转 blocked，不再自动重排。
+#
+# 返工的语义是「同样的输入换个种子再跑一遍」。若失败的原因是输入
+# 本身错了（参数名不对、单位不对、模型没给齐），换个种子跑一万次
+# 也还是错的 —— 每一轮都是一次完整的工具执行，成本与时长都真实发生。
+#
+# 没有上限时，一个参数错的脏任务会无限返工：作业的 max_attempts 被
+# 每次返工抬高，attempt 单调增长，永远领得到，永远跑不完。实测中
+# 出现过 revision 涨到八万、CPU 被烧穿的脏任务。
+#
+# 所以返工轮次必须有上限：超过上限就转 blocked，交给人看。blocked
+# 是状态机里的合法状态，运维能一眼看出「这个任务卡在参数上，需要人
+# 改参数」，而不是「它还在跑」。
+REWORK_ROUND_LIMIT = 3
+
+# 返工上限的判定标记。
+#
+# 返工轮次用尽时任务转 blocked，但 blocked 本身不是「永久停下」的信号
+# —— 候选池为空、工具未准入导致的 blocked 任务，等条件具备后本来就该
+# 重新派发。把两类 blocked 混为一谈会让调度器要么放跑脏任务、要么把
+# 可恢复的任务永远钉死。
+#
+# 所以给「因返工上限而停下」的任务在 block_reason 里留一个可判定的
+# 标记。调度器据此跳过：这类任务只能由人显式解阻（改参数或人工改派），
+# 自动派发不得复活它 —— 否则返工上限形同虚设：派发层把作业从
+# cancelled 拉回 pending、attempt 又涨一格，脏任务会永远返工下去。
+REWORK_LIMIT_MARKER = "REWORK_LIMIT_REACHED"
+
+
+def rework_limit_reached(task) -> bool:
+    """判断任务是否因返工轮次用尽而停下。"""
+    return REWORK_LIMIT_MARKER in (task.block_reason or "")
+
 # 自主推进的行为主体。服务身份，不代任何人签字。
 SERVICE_ACTOR = "service:autonomy"
 
@@ -131,6 +164,15 @@ def requeue_job(session: Session, task_id: str, *, reason: str = "") -> bool:
     复核未通过时调用。作业的 attempt 不回退 —— 运行记录以
     (task_id, attempt) 唯一，回退会与历史运行冲突；改为放宽一次尝试
     次数上限，使返工轮次真的能跑起来。
+
+    **有轮次上限**。返工轮次由作业的 attempt 计数（attempt 从 1 起
+    每领一次加一）。超过 REWORK_ROUND_LIMIT 轮就不再重排，而是把
+    任务转 blocked 并取消作业 —— 没有这一步，一个参数错的脏任务会
+    永远返工下去（max_attempts 被每次返工抬高，attempt 单调增长，
+    永远领得到、永远跑不完），实测会把 CPU 烧穿。
+
+    返回 True 表示作业已重排；False 表示没有作业、或已超上限而
+    转了 blocked。
     """
     from sqlalchemy import select
 
@@ -141,12 +183,46 @@ def requeue_job(session: Session, task_id: str, *, reason: str = "") -> bool:
         select(Job).where(Job.task_id == task_id)).scalars().first()
     if job is None:
         return False
+
+    attempt = int(job.attempt or 0)
+    if attempt >= REWORK_ROUND_LIMIT:
+        _block_on_rework_limit(session, job, attempt, reason)
+        return False
+
     job.state = "pending"
     job.not_before = now()
-    job.max_attempts = max(int(job.max_attempts or 3), int(job.attempt or 0) + 1)
+    job.max_attempts = max(int(job.max_attempts or 3), attempt + 1)
     job.updated_at = now()
     session.flush()
     return True
+
+
+def _block_on_rework_limit(session: Session, job, attempt: int,
+                           reason: str) -> None:
+    """返工轮次用尽：任务转 blocked，作业取消。
+
+    作业取消而不置 failed —— 「失败」意味着还该再试；取消意味着
+    不再自动重试，等人处理。
+
+    任务从 rework 到 blocked 要走两步（rework → ready → blocked）：
+    状态迁移表取自冻结的 02 文档，rework 的允许迁移只有 ready，
+    不改表是硬约束。中间那一步是纯状态机的桥接，不改语义。
+    """
+    from packages.db.models import Task
+    from packages.shared.core import now
+
+    task = session.get(Task, job.task_id)
+    detail = "返工 %d 轮仍未通过，已停止自动重试：%s [%s]" % (
+        attempt, reason or "原因未记录", REWORK_LIMIT_MARKER)
+    if task is not None and task.status in ("rework", "running", "submitted"):
+        if task.status == "rework":
+            _move(session, task, "ready", SERVICE_ACTOR,
+                  reason="返工轮次用尽，转入人工处理")
+        _move(session, task, "blocked", SERVICE_ACTOR, reason=detail)
+    if job.state not in ("succeeded", "cancelled"):
+        job.state = "cancelled"
+        job.updated_at = now()
+    session.flush()
 
 
 def promote_rework_tasks(session: Session, actor_id: str = SERVICE_ACTOR) -> list[str]:
@@ -204,5 +280,5 @@ def _reseed(task: Task) -> None:
         task.inputs = new_inputs
 
 
-__all__ = ["SERVICE_ACTOR", "advance_to_running", "advance_on_submit",
-           "requeue_job", "promote_rework_tasks"]
+__all__ = ["SERVICE_ACTOR", "REWORK_ROUND_LIMIT", "advance_to_running",
+           "advance_on_submit", "requeue_job", "promote_rework_tasks"]
