@@ -387,6 +387,12 @@ def run(params: dict, out_dir: str, seed: int) -> tuple[int, list[dict]]:
                             "通过" if r["status"] == "passed" else "未通过")
                 for r in results
             ]),
+        ],
+        images=[
+            (os.path.join(out_dir, "field.png"),
+             "图 1　最细网格上的数值解与解析解对比（观测点位于陡峭区中心）。"),
+            (os.path.join(out_dir, "convergence.png"),
+             "图 2　空间收敛研究：观测误差与理论阶参考线。"),
         ])
 
     code = _common.write_validation(os.path.join(out_dir, "validation.json"),

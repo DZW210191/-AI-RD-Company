@@ -28,6 +28,18 @@ pytest==8.3.3
 numpy==1.26.2
 matplotlib==3.11.0
 Pillow==10.1.0
+scipy==1.11.4
+# python-docx：交付包 README 与工具包 DOCX 报告生成。
+python-docx==1.2.0
+# psutil：工具执行进程的资源占用监控。
+psutil==7.2.2
+
+# --- 开源数值引擎（DS-07 物理学科）---
+# 引擎依赖不写进工具锁文件（锁文件格式是历史契约，改它会让存量工具的
+# 复现绑定哈希全部漂移）。依赖集合由本文件 + 镜像 digest 锁定。
+mujoco==4.1.0
+taichi==1.7.4
+pymunk==7.4.0
 
 # --- 备份加密 ---
 cryptography==48.0.1

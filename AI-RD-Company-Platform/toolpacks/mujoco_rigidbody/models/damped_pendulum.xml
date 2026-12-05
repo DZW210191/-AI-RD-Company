@@ -1,0 +1,18 @@
+<mujoco model="damped_pendulum">
+  <!-- 阻尼单摆：用于核对「稳定后速度分量趋零」这条判据。
+
+       与双摆相反，这里要的是**收敛**：铰链阻尼 0.5 N·m·s/rad，
+       单摆在约 6 秒内衰减到静止（实测末速度与峰值速度之比
+       7e-12，即完全收敛）。
+
+       关节角 0 为水平指向 +x；重力把它拉向 -90°（竖直向下），
+       所以稳定位形是 qpos = -pi/2。 -->
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="Euler"/>
+  <worldbody>
+    <body name="link1" pos="0 0 1">
+      <joint name="j1" type="hinge" axis="0 1 0" damping="0.5"/>
+      <geom name="g1" type="capsule" fromto="0 0 0 0.4 0 0"
+            size="0.02" mass="1"/>
+    </body>
+  </worldbody>
+</mujoco>

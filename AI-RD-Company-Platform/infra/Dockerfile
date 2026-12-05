@@ -15,9 +15,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# 工具执行需要科学计算栈；matplotlib 需要无头字体
+# 工具执行需要科学计算栈；matplotlib 需要无头字体。
+# fonts-noto-cjk 是必需的：工具包的 PNG 图里有中文标题，没有 CJK
+# 字体时中文全是方块，图等于废掉。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl fonts-dejavu-core \
+      fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt

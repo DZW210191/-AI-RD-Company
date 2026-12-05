@@ -1,0 +1,32 @@
+{
+  "tool_id": "tool_taichi_numerics",
+  "version": "1.0.0",
+  "entry": "toolpacks.taichi_numerics.main",
+  "cli": "toolpacks/taichi_numerics/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "field.csv",
+    "convergence.csv",
+    "particles.csv",
+    "profile.png",
+    "convergence.png",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "field.csv", "type": "csv", "title": "场分布数据", "media_type": "text/csv", "role": "evidence"},
+    {"file": "convergence.csv", "type": "csv", "title": "收敛研究", "media_type": "text/csv", "role": "evidence"},
+    {"file": "particles.csv", "type": "csv", "title": "粒子输运统计", "media_type": "text/csv", "role": "evidence"},
+    {"file": "profile.png", "type": "png", "title": "场剖面图", "media_type": "image/png", "role": "output"},
+    {"file": "convergence.png", "type": "png", "title": "收敛研究图", "media_type": "image/png", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "参数与判定结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

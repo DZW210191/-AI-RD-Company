@@ -417,6 +417,12 @@ def run(params: dict, out_dir: str, seed: int) -> tuple[int, list[dict]]:
                             "通过" if r["status"] == "passed" else "未通过")
                 for r in results
             ]),
+        ],
+        images=[
+            (os.path.join(out_dir, "domain_plot.png"),
+             "图 1　分箱误差分布与适用域（τ）划分。"),
+            (os.path.join(out_dir, "trend_plot.png"),
+             "图 2　分箱误差随相似度的趋势。"),
         ])
 
     code = _common.write_validation(os.path.join(out_dir, "validation.json"),

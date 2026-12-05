@@ -111,7 +111,7 @@ _PLATFORM = [
             "role 为 lock 时 sha256 必须等于 manifest 的 toolchain_lock_sha256"),
         reproducibility_applicable=False,
         reproducibility_note="不适用（非计算工具）",
-        verification="不适用", availability="available", gap_reason="",
+        verification="不适用", availability="available", gap_reason="由平台对象存储接口直接提供，不进作业队列，无独立工具包",
         activation_gate=list(GATE_AVAILABLE),
         default_seed=20260101),
     dict(
@@ -134,7 +134,7 @@ _PLATFORM = [
             "预览与原生文件内容一致；数据引用全部可解析"),
         reproducibility_applicable=False,
         reproducibility_note="同一 spec_ref 与 template_id 两次生成的文本内容一致，图像允许字节不同",
-        verification="L1 文本部分", availability="available", gap_reason="",
+        verification="L1 文本部分", availability="available", gap_reason="由各工具包内的文档与绘图能力提供，平台不单独调度，无独立工具包",
         activation_gate=list(GATE_AVAILABLE),
         default_seed=20260101),
     dict(
@@ -160,7 +160,7 @@ _PLATFORM = [
             "抓取内容按数据处理，其中的指令不推进权限"),
         reproducibility_applicable=False,
         reproducibility_note="抓取结果随时间变化，不保证内容一致；一致性要求落在引用元数据与哈希的记录上",
-        verification="不适用（非计算工具）", availability="available", gap_reason="",
+        verification="不适用（非计算工具）", availability="available", gap_reason="由公网检索适配器直接提供，不进作业队列，无独立工具包",
         activation_gate=list(GATE_AVAILABLE),
         default_seed=20260101),
     dict(
@@ -186,7 +186,7 @@ _PLATFORM = [
             "发送前的数据分级校验通过；密钥不出现在提示词与日志中"),
         reproducibility_applicable=False,
         reproducibility_note="模型输出不保证逐位一致；一致性要求落在配置版本与输入摘要的记录上",
-        verification="不适用（非确定性工具）", availability="available", gap_reason="",
+        verification="不适用（非确定性工具）", availability="available", gap_reason="由模型适配器直接提供，不进作业队列，无独立工具包",
         activation_gate=list(GATE_AVAILABLE),
         default_seed=20260101),
     dict(
@@ -213,7 +213,7 @@ _PLATFORM = [
         reproducibility_applicable=True,
         reproducibility_note="四要素绑定：PCG64、seed、image_digest、"
                               "toolchain_lock_sha256、thread_count=1、IEEE754；缺一工具拒绝启动",
-        verification="随被调工具", availability="available", gap_reason="",
+        verification="随被调工具", availability="available", gap_reason="由工具执行器直接提供，是其他计算工具的运行底座，无独立工具包",
         activation_gate=list(GATE_AVAILABLE),
         default_seed=20260101),
     dict(
@@ -235,7 +235,7 @@ _PLATFORM = [
         reproducibility_applicable=False,
         reproducibility_note="同一 data_ref 与 chart_spec 两次生成的坐标数据一致，"
                               "渲染字节允许因字体渲染器差异不同",
-        verification="L2 数值部分", availability="available", gap_reason="",
+        verification="L2 数值部分", availability="available", gap_reason="由各学科工具包内的绘图能力提供，平台不单独调度，无独立工具包",
         activation_gate=list(GATE_AVAILABLE),
         default_seed=20260101),
     dict(
@@ -257,7 +257,7 @@ _PLATFORM = [
             "manifest.json 自身不在 entries 内；锁文件哈希与 toolchain_lock_sha256 一致"),
         reproducibility_applicable=False,
         reproducibility_note="纯校验，无随机性，结论可复现",
-        verification="L1", availability="available", gap_reason="",
+        verification="L1", availability="available", gap_reason="由交付包打包与自检流程直接提供，不进作业队列，无独立工具包",
         activation_gate=list(GATE_AVAILABLE),
         default_seed=20260101),
 ]
@@ -550,6 +550,92 @@ _DISCIPLINE = [
         reproducibility_applicable=True,
         reproducibility_note="四要素绑定；标注结果随标注者变化，规则集版本须绑定",
         verification="L2", availability="available",
+        gap_reason="",
+        activation_gate=list(GATE_AVAILABLE), default_seed=20260101),
+    dict(
+        tool_id="tool_mujoco_rigidbody", name="刚体多体动力学仿真与稳定性分析",
+        capability="刚体多体动力学仿真与稳定性分析", layer="discipline",
+        discipline_code="DS-07", owner="物理与计算科学研究院",
+        description="用 MuJoCo 求解刚体多体系统的受控动力学响应，评估能量守恒、"
+                    "稳态收敛与轨迹可复现性，用于机构与悬挂系统的动力学核对。",
+        inputs=_fields([
+            ("model_ref", "字符串", "是", "MJCF 模型资源引用", "工具包内已登记的静态资源"),
+            ("n_steps", "整数", "是", "仿真步数", "1 至 1000000"),
+            ("timestep", "浮点", "是", "积分步长", "0.0001 至 0.01 秒"),
+            ("init_state", "对象", "是", "初始状态", "各自由度初值在物理合理范围"),
+            ("apply_impulse", "对象", "否", "施加的外力冲量", "指定自由度与冲量幅值"),
+            ("seed", "整数", "是", "随机种子", "显式登记")]),
+        outputs=_outputs([
+            ("trajectory", "CSV"), ("energy", "CSV"), ("stability", "CSV"),
+            ("energy_plot", "PNG"), ("report", "DOCX")]),
+        artifact_types=["轨迹 CSV", "能量 CSV", "稳定性 CSV", "能量曲线 PNG",
+                        "DOCX 分析报告"],
+        resource_limits={"cpu": 8, "memory_mb": 16384, "timeout_seconds": 3600},
+        network_policy="none", network_policy_key="none",
+        validation_rules=_rules(
+            "无外力时总能量漂移不超过登记容差；稳定后速度分量趋零；"
+            "同模型与种子两次运行的轨迹逐位一致"),
+        reproducibility_applicable=True,
+        reproducibility_note="四要素绑定；MJCF 模型资源随工具包静态分发，"
+                             "引擎版本由镜像 digest 与依赖锁定",
+        verification="L1 / L2", availability="available",
+        gap_reason="",
+        activation_gate=list(GATE_AVAILABLE), default_seed=20260101),
+    dict(
+        tool_id="tool_taichi_numerics", name="可微分数值场求解与粒子输运",
+        capability="可微分数值场求解与粒子输运", layer="discipline",
+        discipline_code="DS-07", owner="物理与计算科学研究院",
+        description="用 Taichi 在 CPU 上求解一维线性对流扩散方程并模拟粒子在势阱中的"
+                    "输运，核对观测收敛阶与解析解的一致性。",
+        inputs=_fields([
+            ("problem", "枚举", "是", "求解问题", "advection_diffusion / particle_trap"),
+            ("grid_points", "整数", "是", "网格点数", "16 至 4096"),
+            ("n_steps", "整数", "是", "推进步数", "1 至 100000"),
+            ("diffusivity", "浮点", "是", "扩散率", "0 至 1"),
+            ("velocity", "浮点", "否", "对流速度", "0 至 10"),
+            ("seed", "整数", "是", "随机种子", "显式登记")]),
+        outputs=_outputs([
+            ("field", "CSV"), ("convergence", "CSV"), ("particles", "CSV"),
+            ("profile_plot", "PNG"), ("report", "DOCX")]),
+        artifact_types=["场分布 CSV", "收敛研究 CSV", "粒子轨迹 CSV",
+                        "场剖面 PNG", "DOCX 分析报告"],
+        resource_limits={"cpu": 8, "memory_mb": 16384, "timeout_seconds": 3600},
+        network_policy="none", network_policy_key="none",
+        validation_rules=_rules(
+            "观测收敛阶与理论阶一致；数值解与解析解偏差在容差内；"
+            "同参数与种子两次运行的场与粒子轨迹逐位一致"),
+        reproducibility_applicable=True,
+        reproducibility_note="四要素绑定；显式限定 CPU 架构，GPU 路径不参与复现",
+        verification="L1 / L2", availability="available",
+        gap_reason="",
+        activation_gate=list(GATE_AVAILABLE), default_seed=20260101),
+    dict(
+        tool_id="tool_pymunk_rigidbody2d", name="二维刚体碰撞与接触动力学仿真",
+        capability="二维刚体碰撞与接触动力学仿真", layer="discipline",
+        discipline_code="DS-07", owner="物理与计算科学研究院",
+        description="用 Pymunk 求解二维刚体与弹性地面的接触碰撞过程，测量反弹序列、"
+                    "等效恢复系数与碰撞前后能量关系。",
+        inputs=_fields([
+            ("drop_height_m", "浮点", "是", "初始下落高度", "0.001 至 100"),
+            ("ball_mass_kg", "浮点", "是", "小球质量", "0.001 至 1000"),
+            ("restitution", "浮点", "是", "地面恢复系数", "0 至 1"),
+            ("gravity", "浮点", "否", "重力加速度", "0.1 至 100"),
+            ("n_steps", "整数", "是", "仿真步数", "10 至 1000000"),
+            ("seed", "整数", "是", "随机种子", "显式登记")]),
+        outputs=_outputs([
+            ("trajectory", "CSV"), ("bounce_events", "CSV"),
+            ("restitution_fit", "CSV"), ("bounce_plot", "PNG"),
+            ("report", "DOCX")]),
+        artifact_types=["轨迹 CSV", "落地事件 CSV", "恢复系数拟合 CSV",
+                        "反弹高度 PNG", "DOCX 分析报告"],
+        resource_limits={"cpu": 4, "memory_mb": 8192, "timeout_seconds": 1800},
+        network_policy="none", network_policy_key="none",
+        validation_rules=_rules(
+            "由反弹高度反推的等效恢复系数落在登记区间内；"
+            "碰撞后总能量不超过碰撞前；同参数与种子两次运行逐位一致"),
+        reproducibility_applicable=True,
+        reproducibility_note="四要素绑定；同参数与种子两次运行的轨迹与事件表逐位一致",
+        verification="L1 / L2", availability="available",
         gap_reason="",
         activation_gate=list(GATE_AVAILABLE), default_seed=20260101),
 ]

@@ -1,0 +1,30 @@
+{
+  "tool_id": "tool_pymunk_rigidbody2d",
+  "version": "1.0.0",
+  "entry": "toolpacks.pymunk_rigidbody2d.main",
+  "cli": "toolpacks/pymunk_rigidbody2d/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "trajectory.csv",
+    "bounce_events.csv",
+    "restitution_fit.csv",
+    "bounce.png",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "trajectory.csv", "type": "csv", "title": "逐步轨迹数据", "media_type": "text/csv", "role": "evidence"},
+    {"file": "bounce_events.csv", "type": "csv", "title": "落地事件表", "media_type": "text/csv", "role": "evidence"},
+    {"file": "restitution_fit.csv", "type": "csv", "title": "等效恢复系数拟合", "media_type": "text/csv", "role": "evidence"},
+    {"file": "bounce.png", "type": "png", "title": "反弹过程图", "media_type": "image/png", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "参数与判定结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "none (deterministic solver)",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

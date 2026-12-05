@@ -1,0 +1,27 @@
+<mujoco model="double_pendulum">
+  <!-- 双摆：用于核对无外力时的能量守恒与轨迹可复现性。
+
+       两根等长细杆（长度 0.3 m、质量 1 kg），铰链绕 y 轴转动。
+       关节角 0 表示水平指向 +x 方向，因此静止位形是水平悬挂。
+
+       为什么用双摆而不是单摆：双摆是无外力时**混沌**系统，
+       长时间积分对初值极其敏感 —— 这正好检验「同种子逐位一致」
+       这条复现判据是否真的成立：若积分器或种子处理有一点点
+       不确定性，双摆轨迹会在几十秒内发散。
+
+       能量漂移随步长下降（实测 dt=0.002 约 1.0%，dt=0.0005 约
+       0.08%），这是积分器的正常数值耗散，登记容差按此设定。 -->
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="Euler"/>
+  <worldbody>
+    <body name="link1" pos="0 0 1">
+      <joint name="j1" type="hinge" axis="0 1 0"/>
+      <geom name="g1" type="capsule" fromto="0 0 0 0.3 0 0"
+            size="0.02" mass="1"/>
+      <body name="link2" pos="0.3 0 0">
+        <joint name="j2" type="hinge" axis="0 1 0"/>
+        <geom name="g2" type="capsule" fromto="0 0 0 0.3 0 0"
+              size="0.02" mass="1"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

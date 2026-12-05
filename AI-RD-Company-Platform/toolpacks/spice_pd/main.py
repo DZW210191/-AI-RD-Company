@@ -1194,6 +1194,12 @@ def run(params: dict, out_dir: str, seed: int) -> tuple[int, list[dict]]:
                             "通过" if r["status"] == "passed" else "未通过")
                 for r in results
             ]),
+        ],
+        images=[
+            (os.path.join(out_dir, "impedance_curve.png"),
+             "图 1　去耦前后电源域阻抗曲线对比（含目标阻抗线与谐振标注）。"),
+            (os.path.join(out_dir, "eye_margin.png"),
+             "图 2　眼图与纹波波形，含纹波上限判定。"),
         ])
 
     code = _common.write_validation(os.path.join(out_dir, "validation.json"),

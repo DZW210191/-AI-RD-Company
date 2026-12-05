@@ -15,22 +15,24 @@ import pytest
 from tests.conftest import (AUDITOR, CEO, COMM, PM, REVIEWER, SERVICE, as_,
                             code_of, make_project, make_task)
 
-# 十个学科研究工具（12 登记册第二层）
+# 十三个学科研究工具（12 登记册第二层）
 DISCIPLINE_TOOL_IDS = {
     "tool_comm_sim", "tool_spice_pd", "tool_fixed_point_frontend",
     "tool_eda_flow", "tool_retrieval_eval", "tool_ablation",
     "tool_fem_solver", "tool_mol_property", "tool_scaffold_split",
     "tool_evidence_tier",
+    "tool_mujoco_rigidbody", "tool_taichi_numerics",
+    "tool_pymunk_rigidbody2d",
 }
 
 
 # ---------- T01 登记完整 ----------
 
-def test_t01_all_17_tools_have_complete_spec(client):
+def test_t01_all_20_tools_have_complete_spec(client):
     resp = client.get("/api/v1/tools", headers=as_(PM))
     assert resp.status_code == 200, resp.text
     items = resp.json()["items"]
-    assert len(items) == 17, "工具数应为 17，实际 %d" % len(items)
+    assert len(items) == 20, "工具数应为 20，实际 %d" % len(items)
 
     for item in items:
         tid = item["tool_id"]
@@ -118,11 +120,11 @@ def test_t03_pending_tools_have_concrete_gap_reason(client, session):
 
 
 def test_t03_discipline_tools_availability(client):
-    """十个学科工具全部 available（工具包已补齐），且不得残留缺口说明。"""
+    """十三个学科工具全部 available（工具包已补齐），且不得残留缺口说明。"""
     resp = client.get("/api/v1/tools", headers=as_(PM))
     items = resp.json()["items"]
     discipline = [i for i in items if i["tool_id"] in DISCIPLINE_TOOL_IDS]
-    assert len(discipline) == 10, "学科工具应为 10 项，实际 %d" % len(discipline)
+    assert len(discipline) == 13, "学科工具应为 13 项，实际 %d" % len(discipline)
     for item in discipline:
         assert item["availability"] == "available", \
             "%s 应为 available" % item["tool_id"]
@@ -571,7 +573,7 @@ def test_t13_first_order_only_covers_comm_sim(client, session):
 
 
 def test_t13_only_activated_disciplines_have_toolpack():
-    """十个学科全部激活，工具包必须一包不少。"""
+    """十三个学科全部激活，工具包必须一包不少。"""
     from toolpacks.registry import load_toolpacks
 
     packs = load_toolpacks()

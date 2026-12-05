@@ -17,12 +17,14 @@ import os
 
 import pytest
 
-# 十个学科研究工具（12 登记册第二层）
+# 十三个学科研究工具（12 登记册第二层）
 DISCIPLINE_TOOL_IDS = {
     "tool_comm_sim", "tool_spice_pd", "tool_fixed_point_frontend",
     "tool_eda_flow", "tool_retrieval_eval", "tool_ablation",
     "tool_fem_solver", "tool_mol_property", "tool_scaffold_split",
     "tool_evidence_tier",
+    "tool_mujoco_rigidbody", "tool_taichi_numerics",
+    "tool_pymunk_rigidbody2d",
 }
 
 

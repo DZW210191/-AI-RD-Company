@@ -129,17 +129,17 @@ def test_seed_updates_existing_discipline_rows():
 
 
 def test_tool_registry_two_layers():
-    """工具登记册两层：7 平台基础设施 + 10 学科研究工具。"""
+    """工具登记册两层：7 平台基础设施 + 13 学科研究工具。"""
     from packages.db.seed import DISCIPLINE_TOOLS, PLATFORM_TOOLS
 
     assert len(PLATFORM_TOOLS) == 7
-    assert len(DISCIPLINE_TOOLS) == 10
+    assert len(DISCIPLINE_TOOLS) == 13
     # PLATFORM_TOOLS: (tool_id, name, layer, discipline_code, owner, availability, gap)
     assert all(t[2] == "platform" and t[3] is None for t in PLATFORM_TOOLS)
     # DISCIPLINE_TOOLS: (tool_id, name, discipline_code, owner, availability, gap)
     assert all(t[2] and t[2].startswith("DS-") for t in DISCIPLINE_TOOLS)
     ids = {t[0] for t in PLATFORM_TOOLS} | {t[0] for t in DISCIPLINE_TOOLS}
-    assert len(ids) == 17
+    assert len(ids) == 20
 
 
 def test_actor_id_prefixes():

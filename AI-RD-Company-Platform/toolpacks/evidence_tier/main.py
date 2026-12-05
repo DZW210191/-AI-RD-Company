@@ -422,6 +422,16 @@ def run(params: dict, out_dir: str, seed: int) -> tuple[int, list[dict]]:
                             "通过" if r["status"] == "passed" else "未通过")
                 for r in results
             ]),
+        ],
+        tables=[
+            ("表 1　证据分层统计（逐层文献数、主题数与结论方向分布）",
+             ["层级", "含义", "文献数", "主题数", "倾向干预", "无差异",
+              "倾向对照", "不明确", "平均分"],
+             [[row["tier"], row["meaning"], row["n_documents"],
+               row["n_topics"], row["favours_intervention"],
+               row["no_difference"], row["favours_control"], row["unclear"],
+               round(float(row["mean_score"]), 4)]
+              for row in tier_rows]),
         ])
 
     code = _common.write_validation(os.path.join(out_dir, "validation.json"),

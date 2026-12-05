@@ -20,7 +20,7 @@ import os
 
 import pytest
 
-# 六个学科工具包：tool_id → 工具包目录名
+# 九个学科工具包：tool_id → 工具包目录名
 DISCIPLINE_PACKS = [
     ("tool_spice_pd", "spice_pd"),
     ("tool_eda_flow", "eda_flow"),
@@ -28,6 +28,9 @@ DISCIPLINE_PACKS = [
     ("tool_mol_property", "mol_property"),
     ("tool_scaffold_split", "scaffold_split"),
     ("tool_evidence_tier", "evidence_tier"),
+    ("tool_mujoco_rigidbody", "mujoco_rigidbody"),
+    ("tool_taichi_numerics", "taichi_numerics"),
+    ("tool_pymunk_rigidbody2d", "pymunk_rigidbody2d"),
 ]
 
 
@@ -1245,6 +1248,42 @@ def test_evidence_rejects_duplicate_ref_id():
 
 # ---------- 登记一致性 ----------
 
+MUJOCO_PARAMS = {
+    "model_ref": "double_pendulum",
+    "n_steps": 2000,
+    "timestep": 0.002,
+    "init_state": {"qpos": [0.3, 0.3], "qvel": [0.0, 0.0]},
+}
+
+TAICHI_PARAMS = {
+    "problem": "advection_diffusion",
+    "grid_points": 128,
+    "n_steps": 512,
+    "diffusivity": 0.005,
+    "velocity": 1.0,
+}
+
+PYMUNK_PARAMS = {
+    "drop_height_m": 3.0,
+    "ball_mass_kg": 1.0,
+    "restitution": 0.85,
+    "gravity": 9.81,
+    "n_steps": 2400,
+}
+
+PACK_PARAMS = {
+    "tool_spice_pd": SPICE_PARAMS,
+    "tool_eda_flow": EDA_PARAMS,
+    "tool_fem_solver": FEM_PARAMS,
+    "tool_mol_property": MOL_PARAMS,
+    "tool_scaffold_split": SCAFFOLD_PARAMS,
+    "tool_evidence_tier": EVIDENCE_PARAMS,
+    "tool_mujoco_rigidbody": MUJOCO_PARAMS,
+    "tool_taichi_numerics": TAICHI_PARAMS,
+    "tool_pymunk_rigidbody2d": PYMUNK_PARAMS,
+}
+
+
 @pytest.mark.parametrize("tool_id,pack", DISCIPLINE_PACKS)
 def test_manifest_outputs_match_actual_products(tool_id, pack, tmp_path):
     """manifest 登记的产物必须全部真实产出，且实际产物不得超出登记。"""
@@ -1253,10 +1292,7 @@ def test_manifest_outputs_match_actual_products(tool_id, pack, tmp_path):
     manifest = load_toolpacks()[tool_id]
     declared = set(manifest.outputs)
 
-    params = {"tool_spice_pd": SPICE_PARAMS, "tool_eda_flow": EDA_PARAMS,
-              "tool_fem_solver": FEM_PARAMS, "tool_mol_property": MOL_PARAMS,
-              "tool_scaffold_split": SCAFFOLD_PARAMS,
-              "tool_evidence_tier": EVIDENCE_PARAMS}[tool_id]
+    params = PACK_PARAMS[tool_id]
     out = os.path.join(str(tmp_path), "out")
     code, _results = _run_pack("toolpacks." + pack, params, out)
     assert code == 0

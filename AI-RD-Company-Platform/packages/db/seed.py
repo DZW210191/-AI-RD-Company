@@ -152,6 +152,7 @@ _ALL_DISCIPLINE_TOOLS = [
     "tool_spice_pd", "tool_eda_flow", "tool_fem_solver", "tool_mol_property",
     "tool_scaffold_split", "tool_evidence_tier", "tool_comm_sim",
     "tool_fixed_point_frontend", "tool_retrieval_eval", "tool_ablation",
+    "tool_mujoco_rigidbody", "tool_taichi_numerics", "tool_pymunk_rigidbody2d",
 ]
 
 PROFILES = [
@@ -191,7 +192,8 @@ PROFILES = [
     # 物理与计算科学研究院
     ("agent:phys_sim", {"fem_solver": 88, "signal_analysis": 60,
                          "doc_render": 55},
-     ["tool_fem_solver", "tool_plot", "tool_doc_render"], _ALL_LEVELS,
+     ["tool_fem_solver", "tool_mujoco_rigidbody", "tool_taichi_numerics",
+      "tool_pymunk_rigidbody2d", "tool_plot", "tool_doc_render"], _ALL_LEVELS,
      _ALL_MODELS, "available", 2, dict(_DEFAULT_WEIGHTS)),
     # 化学与医药研究院
     ("agent:chem_info", {"mol_property": 86, "scaffold_split": 80,
@@ -261,7 +263,8 @@ DISCIPLINES = [
     ("DS-06", "通信工程", "信息通信与 AI 研究院", 1, "available",
      "", ["tool_comm_sim"]),
     ("DS-07", "物理学", "物理与计算科学研究院", 7, "available",
-     "", ["tool_fem_solver"]),
+     "", ["tool_fem_solver", "tool_mujoco_rigidbody", "tool_taichi_numerics",
+          "tool_pymunk_rigidbody2d"]),
     ("DS-08", "化学", "化学与医药研究院", 9, "available",
      "", ["tool_mol_property"]),
     ("DS-09", "药物化学", "化学与医药研究院", 8, "available",
@@ -422,9 +425,46 @@ def _tool_row(spec: dict) -> dict:
 
 
 def _seed_tools(session: Session) -> None:
+    """工具登记。
+
+    存量库必须**对齐**而不只是补缺失行：种子只写「不存在的行」，
+    登记规格改了之后存量库永远够不到 —— 页面显示的可用性、名称与
+    缺口说明都是旧的。同一个坑在岗位画像、学科表上已经各踩过一次。
+
+    对齐范围刻意保守：只对齐**登记事实**（名称、归属、缺口说明），
+    不动人工判定的接入状态。人工把工具降级或阻断是有意的动作，
+    种子不该把它翻回去 —— 那属于 `tool_registry.sync_spec_availability`
+    的「种子遗留」通道（有 revision 与状态的联合判定）。
+    """
     for spec in PLATFORM_SPECS + DISCIPLINE_SPECS:
-        if session.get(Tool, spec["tool_id"]) is None:
+        row = session.get(Tool, spec["tool_id"])
+        if row is None:
             session.add(Tool(**_tool_row(spec)))
+            continue
+        # 登记事实对齐。availability 不在此处改动。
+        row.name = spec["name"]
+        row.owner = spec["owner"]
+        row.capability = spec["capability"]
+        # 缺口说明按规格对齐，但**不覆盖人工降级时写的说明**：
+        # 人工把工具降为 pending/blocked 时 gap_reason 是必填项，清空它
+        # 会造出「未就绪却没有缺口说明」的非法状态。
+        # 规格写了说明 → 对齐；规格为空且工具可用 → 清空残留（页面显示
+        # 「可用」却挂着缺口说明是自相矛盾）；规格为空且工具未就绪 → 保留
+        # 人工写的说明。
+        spec_gap = spec["gap_reason"]
+        if spec_gap:
+            row.gap_reason = spec_gap
+        elif row.availability == "available":
+            row.gap_reason = ""
+        # JSON 列按值比较，必须赋新对象才会被标记为已修改。
+        row.input_schema = {"fields": list(spec["inputs"])}
+        row.output_schema = {"fields": list(spec["outputs"])}
+        row.artifact_types = list(spec["artifact_types"])
+        row.resource_limits = dict(spec["resource_limits"])
+        row.validation_rules = list(spec["validation_rules"])
+        row.reproducibility_binding = dict(spec["reproducibility_binding"])
+        row.activation_gate = list(spec["activation_gate"])
+    session.flush()
     _seed_tool_versions(session)
 
 
@@ -580,7 +620,8 @@ def _seed_labs(session: Session) -> None:
           "field_distribution": "CSV", "report": "DOCX"},
          "观测收敛阶与理论阶一致；加密后关键量变化低于登记阈值；"
          "解析解对照在容差内；高阶算法须确认数值稳定性区间",
-         ["tool_fem_solver", "tool_plot"], "available", ""),
+         ["tool_fem_solver", "tool_mujoco_rigidbody", "tool_taichi_numerics",
+          "tool_pymunk_rigidbody2d", "tool_plot"], "available", ""),
         ("labcap_chem_domain", "lab_chem_domain", "DS-08",
          "分子性质预测的误差分布、适用域边界与模型权重绑定",
          {"dataset": "对象", "model_ref": "字符串", "n_folds": "整数",
@@ -629,13 +670,27 @@ def _seed_labs(session: Session) -> None:
 
 def _seed_availability(session: Session, subject_type: str, subject_id: str,
                         availability: str, gap_reason: str) -> None:
+    """能力接入状态登记。
+
+    存量行也要对齐：只 insert 不存在的行的话，登记规格里的缺口说明
+    改了以后存量库永远停在旧值 —— 工具表上已经踩过一次这个坑。
+    """
     aid = "avail_%s_%s" % (subject_type, subject_id)
-    if session.get(CapabilityAvailability, aid) is None:
+    row = session.get(CapabilityAvailability, aid)
+    if row is None:
         session.add(CapabilityAvailability(
             availability_id=aid, subject_type=subject_type, subject_id=subject_id,
             availability=availability, gap_reason=gap_reason,
             verified_at=NOW if availability == "available" else None,
             verified_tool_version=None, sample_ref=None, updated_at=NOW))
+        return
+    # 人工判定的状态不翻回去（降级是有意的动作），但缺口说明按规格对齐。
+    # 规格有说明 → 对齐；规格为空且状态可用 → 清空残留。
+    if gap_reason:
+        row.gap_reason = gap_reason
+    elif row.availability == "available":
+        row.gap_reason = ""
+    row.updated_at = NOW
 
 
 if __name__ == "__main__":

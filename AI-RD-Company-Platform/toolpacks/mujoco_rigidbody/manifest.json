@@ -1,0 +1,32 @@
+{
+  "tool_id": "tool_mujoco_rigidbody",
+  "version": "1.0.0",
+  "entry": "toolpacks.mujoco_rigidbody.main",
+  "cli": "toolpacks/mujoco_rigidbody/main.py",
+  "network_policy": "none",
+  "outputs": [
+    "trajectory.csv",
+    "energy.csv",
+    "stability.csv",
+    "energy.png",
+    "trajectory.png",
+    "report.docx",
+    "config.json",
+    "validation.json"
+  ],
+  "artifact_outputs": [
+    {"file": "trajectory.csv", "type": "csv", "title": "关节轨迹", "media_type": "text/csv", "role": "evidence"},
+    {"file": "energy.csv", "type": "csv", "title": "能量时间序列", "media_type": "text/csv", "role": "evidence"},
+    {"file": "stability.csv", "type": "csv", "title": "稳定性核对摘要", "media_type": "text/csv", "role": "evidence"},
+    {"file": "energy.png", "type": "png", "title": "能量曲线", "media_type": "image/png", "role": "output"},
+    {"file": "trajectory.png", "type": "png", "title": "关节角轨迹图", "media_type": "image/png", "role": "output"},
+    {"file": "report.docx", "type": "docx", "title": "分析报告", "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "role": "report"},
+    {"file": "config.json", "type": "json", "title": "参数与判定结果", "media_type": "application/json", "role": "output"},
+    {"file": "validation.json", "type": "json", "title": "校验结果", "media_type": "application/json", "role": "evidence"}
+  ],
+  "reproducibility": {
+    "rng_algorithm": "PCG64",
+    "float_mode": "IEEE754",
+    "thread_count": 1
+  }
+}

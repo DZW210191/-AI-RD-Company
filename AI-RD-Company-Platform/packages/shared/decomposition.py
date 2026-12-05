@@ -268,6 +268,43 @@ TOOL_PARAM_DEFAULTS: dict[str, dict[str, Any]] = {
         "annotator_b": "annotator_B",
         "seed": 20260101,
     },
+    # 刚体多体动力学（MuJoCo）：模型资源、步数与步长。
+    #
+    # model_ref 只接受工具包内登记在册的模型名，不接受任意文件路径 ——
+    # 登记册的模型资源是受控静态资源，不是用户可注入的输入。
+    # 双摆的初始角度 0.3 rad 让系统进入非线性区（能量守恒判据才有
+    # 意义：单摆在小区间近似等幅，能量漂移测不出来）。
+    "tool_mujoco_rigidbody": {
+        "model_ref": "double_pendulum",
+        "n_steps": 2000,
+        "timestep": 0.002,
+        "init_state": {"qpos": [0.3, 0.3], "qvel": [0.0, 0.0]},
+        "seed": 20260101,
+    },
+    # 可微分数值场求解与粒子输运（Taichi）：问题类型、网格与物性。
+    #
+    # 步长不是输入参数 —— 求解器按 CFL 条件从网格步长反算，取值
+    # 落在登记的 CFL 数上。
+    "tool_taichi_numerics": {
+        "problem": "advection_diffusion",
+        "grid_points": 128,
+        "n_steps": 512,
+        "diffusivity": 0.005,
+        "velocity": 1.0,
+        "seed": 20260101,
+    },
+    # 二维刚体碰撞与接触动力学（Pymunk）：落球参数。
+    #
+    # 恢复系数 0.85 落在登记区间 [0.6, 1.0] 的中部，且远离两端的
+    # 边界 —— 边界附近离散求解误差更容易把判据推到区间外。
+    "tool_pymunk_rigidbody2d": {
+        "drop_height_m": 3.0,
+        "ball_mass_kg": 1.0,
+        "restitution": 0.85,
+        "gravity": 9.81,
+        "n_steps": 2400,
+        "seed": 20260101,
+    },
 }
 
 # 按输入 schema 生成的缺省值。只用于登记过专用缺省值的工具之外的场景。

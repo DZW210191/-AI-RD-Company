@@ -404,6 +404,10 @@ def run(params: dict, out_dir: str, seed: int) -> tuple[int, list[dict]]:
                             "通过" if r["status"] == "passed" else "未通过")
                 for r in results
             ]),
+        ],
+        images=[
+            (os.path.join(out_dir, "domain_plot.png"),
+             "图 1　骨架留出交叉验证的适用域分析图。"),
         ])
 
     code = _common.write_validation(os.path.join(out_dir, "validation.json"),

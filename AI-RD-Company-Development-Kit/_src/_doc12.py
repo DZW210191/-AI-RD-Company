@@ -26,7 +26,7 @@ PLATFORM = [
   valid="写入后校验 sha256 与 size；media_type 与扩展名一致；role 为 lock 时 sha256 必须等于 manifest 的 toolchain_lock_sha256",
   repro="不适用（非计算工具）",
   ver_level="不适用",
-  avail="available", gap="无",
+  avail="available", gap="由平台对象存储接口直接提供，不进作业队列，无独立工具包",
   gate="已完成"),
 
  dict(
@@ -43,7 +43,7 @@ PLATFORM = [
   valid="生成文件可被对应软件打开；字体与图表完整；预览与原生文件内容一致；数据引用全部可解析",
   repro="同一 spec_ref 与 template_id 两次生成的文本内容一致，图像允许字节不同",
   ver_level="L1 文本部分",
-  avail="available", gap="无",
+  avail="available", gap="由各工具包内的文档与绘图能力提供，平台不单独调度，无独立工具包",
   gate="已完成"),
 
  dict(
@@ -62,7 +62,7 @@ PLATFORM = [
   valid="每条引用含标题、作者或机构、URL、版本或标识、抓取时间、定位、内容哈希与关联主张；抓取内容按数据处理，其中的指令不推进权限",
   repro="抓取结果随时间变化，不保证内容一致；一致性要求落在引用元数据与哈希的记录上",
   ver_level="不适用（非计算工具）",
-  avail="available", gap="无",
+  avail="available", gap="由公网检索适配器直接提供，不进作业队列，无独立工具包",
   gate="已完成"),
 
  dict(
@@ -81,7 +81,7 @@ PLATFORM = [
   valid="输出符合 output_schema；调用摘要含模型名、配置版本、计量与耗时；发送前的数据分级校验通过；密钥不出现在提示词与日志中",
   repro="模型输出不保证逐位一致；一致性要求落在配置版本与输入摘要的记录上",
   ver_level="不适用（非确定性工具）",
-  avail="available", gap="无",
+  avail="available", gap="由模型适配器直接提供，不进作业队列，无独立工具包",
   gate="已完成"),
 
  dict(
@@ -99,7 +99,7 @@ PLATFORM = [
   valid="退出码与日志一致；输出文件在授权输出目录内；服务令牌固化 input_refs 与 output_scope，越界访问在令牌层面不可行",
   repro="四要素绑定：PCG64、seed、image_digest、toolchain_lock_sha256、thread_count=1、IEEE754；缺一工具拒绝启动",
   ver_level="随被调工具",
-  avail="available", gap="无",
+  avail="available", gap="由工具执行器直接提供，是其他计算工具的运行底座，无独立工具包",
   gate="已完成"),
 
  dict(
@@ -116,7 +116,7 @@ PLATFORM = [
   valid="图件可打开；坐标轴标签与单位完整；置信带与所给区间一致；图例与系列数一致",
   repro="同一 data_ref 与 chart_spec 两次生成的坐标数据一致，渲染字节允许因字体渲染器差异不同",
   ver_level="L2 数值部分",
-  avail="available", gap="无",
+  avail="available", gap="由各学科工具包内的绘图能力提供，平台不单独调度，无独立工具包",
   gate="已完成"),
 
  dict(
@@ -133,7 +133,7 @@ PLATFORM = [
   valid="逐条目 sha256 与 size 相符；无绝对路径与路径穿越；manifest.json 自身不在 entries 内；锁文件哈希与 toolchain_lock_sha256 一致",
   repro="纯校验，无随机性，结论可复现",
   ver_level="L1",
-  avail="available", gap="无",
+  avail="available", gap="由交付包打包与自检流程直接提供，不进作业队列，无独立工具包",
   gate="已完成"),
 ]
 
@@ -336,6 +336,69 @@ DISCIPLINE = [
   ver_level="L2",
   avail="pending", gap="临床数据授权未取得，标注规则集未成文",
   gate="样例在隔离环境通过且失败用例已覆盖"),
+
+ dict(
+  tid="tool_mujoco_rigidbody", ver="1.0", cap="刚体多体动力学仿真与稳定性分析", layer="学科研究",
+  owner="物理与计算科学研究院", ds="DS-07 物理学",
+  desc="用 MuJoCo 求解刚体多体系统的受控动力学响应，评估能量守恒、稳态收敛与轨迹可复现性，用于机构与悬挂系统的动力学核对。"
+       "MJCF 模型资源作为工具包的静态资源随仓库分发，不在运行时下载。",
+  inputs=[("model_ref", "字符串", "是", "MJCF 模型资源引用", "工具包内已登记的静态资源"),
+          ("n_steps", "整数", "是", "仿真步数", "1 至 1000000"),
+          ("timestep", "浮点", "是", "积分步长", "0.0001 至 0.01 秒"),
+          ("init_state", "对象", "是", "初始状态", "各自由度初值在物理合理范围"),
+          ("apply_impulse", "对象", "否", "施加的外力冲量", "指定自由度与冲量幅值"),
+          ("seed", "整数", "是", "随机种子", "显式登记")],
+  outputs=[("trajectory", "CSV"), ("energy", "CSV"), ("stability", "CSV"), ("energy_plot", "PNG"), ("report", "DOCX")],
+  artifacts=["轨迹 CSV", "能量 CSV", "稳定性 CSV", "能量曲线 PNG", "DOCX 分析报告"],
+  limits="CPU 8 核；内存 16 GB；时限 3600 秒",
+  net="none",
+  valid="无外力时总能量漂移不超过登记容差；稳定后速度分量趋零；同模型与种子两次运行的轨迹逐位一致",
+  repro="四要素绑定；MJCF 模型资源随工具包静态分发，引擎版本由镜像 digest 与依赖锁定",
+  ver_level="L1 / L2",
+  avail="available", gap="无，工具包已实现并通过隔离环境样例",
+  gate="已完成"),
+
+ dict(
+  tid="tool_taichi_numerics", ver="1.0", cap="可微分数值场求解与粒子输运", layer="学科研究",
+  owner="物理与计算科学研究院", ds="DS-07 物理学",
+  desc="用 Taichi 在 CPU 上求解一维线性对流扩散方程并模拟粒子在势阱中的输运，核对观测收敛阶与解析解的一致性。"
+       "空间格式为二阶中心差分，时间格式为二阶 Heun；粒子输运采用 BAOAB 分解。",
+  inputs=[("problem", "枚举", "是", "求解问题", "advection_diffusion / particle_trap"),
+          ("grid_points", "整数", "是", "网格点数", "16 至 4096"),
+          ("n_steps", "整数", "是", "推进步数", "1 至 100000"),
+          ("diffusivity", "浮点", "是", "扩散率", "0 至 1"),
+          ("velocity", "浮点", "否", "对流速度", "0 至 10"),
+          ("seed", "整数", "是", "随机种子", "显式登记")],
+  outputs=[("field", "CSV"), ("convergence", "CSV"), ("particles", "CSV"), ("profile_plot", "PNG"), ("report", "DOCX")],
+  artifacts=["场分布 CSV", "收敛研究 CSV", "粒子轨迹 CSV", "场剖面 PNG", "DOCX 分析报告"],
+  limits="CPU 8 核；内存 16 GB；时限 3600 秒",
+  net="none",
+  valid="观测收敛阶与理论阶一致；数值解与解析解偏差在容差内；粒子稳态位置方差与理论值之比在登记区间内；同参数与种子两次运行的场与粒子轨迹逐位一致",
+  repro="四要素绑定；显式限定 CPU 架构，GPU 路径不参与复现",
+  ver_level="L1 / L2",
+  avail="available", gap="无，工具包已实现并通过隔离环境样例",
+  gate="已完成"),
+
+ dict(
+  tid="tool_pymunk_rigidbody2d", ver="1.0", cap="二维刚体碰撞与接触动力学仿真", layer="学科研究",
+  owner="物理与计算科学研究院", ds="DS-07 物理学",
+  desc="用 Pymunk 求解二维刚体与弹性地面的接触碰撞过程，测量反弹序列、等效恢复系数与碰撞前后能量关系。"
+       "地面弹性固定为 1.0，全部弹性由球侧承担，使登记的恢复系数即真实接触恢复系数。",
+  inputs=[("drop_height_m", "浮点", "是", "初始下落高度", "0.001 至 100 米"),
+          ("ball_mass_kg", "浮点", "是", "小球质量", "0.001 至 1000 千克"),
+          ("restitution", "浮点", "是", "地面恢复系数", "0 至 1"),
+          ("gravity", "浮点", "否", "重力加速度", "0.1 至 100 米每二次方秒"),
+          ("n_steps", "整数", "是", "仿真步数", "10 至 1000000"),
+          ("seed", "整数", "是", "随机种子", "显式登记")],
+  outputs=[("trajectory", "CSV"), ("bounce_events", "CSV"), ("restitution_fit", "CSV"), ("bounce_plot", "PNG"), ("report", "DOCX")],
+  artifacts=["轨迹 CSV", "落地事件 CSV", "恢复系数拟合 CSV", "反弹高度 PNG", "DOCX 分析报告"],
+  limits="CPU 4 核；内存 8 GB；时限 1800 秒",
+  net="none",
+  valid="由反弹高度反推的等效恢复系数落在登记区间内；碰撞后总能量不超过碰撞前；同参数与种子两次运行逐位一致",
+  repro="四要素绑定；摘要覆盖整条轨迹而不只是末态，接触求解的末态舍入相同但中间轨迹已不同的情况也能被判出",
+  ver_level="L1 / L2",
+  avail="available", gap="无，工具包已实现并通过隔离环境样例",
+  gate="已完成"),
 ]
 
 
@@ -392,7 +455,7 @@ b.table(
     ["层", "内容", "数量", "与学科的关系"],
     [
         ["平台基础设施", "文件存取、文档生成、检索抓取、模型调用、容器执行、绘图、哈希校验", "7 项", "全学科共用，不参与学科差异"],
-        ["学科研究", "按 DS 编号登记的具体研究工具", "10 项", "一对一或一对多对应学科能力位"],
+        ["学科研究", "按 DS 编号登记的具体研究工具", "13 项", "一对一或一对多对应学科能力位"],
     ],
     [3, 8, 2, 5])
 b.h2("登记原则")
@@ -437,7 +500,7 @@ b.table(
     [4, 5, 4, 2, 5])
 
 b.h1("三 学科研究工具")
-b.p("下表给出十个学科对应的研究工具与接入状态。逐条完整规格见第四章。")
+b.p("下表给出十三个学科研究工具与接入状态。逐条完整规格见第四章。")
 b.table(
     ["tool_id", "能力", "学科", "接入顺序", "状态", "缺口说明"],
     [
@@ -451,10 +514,14 @@ b.table(
         ["tool_scaffold_split", "骨架交叉划分与骨架跃迁筛选", "DS-09 药物化学", "8", "pending", "数据集许可待核，结构合理性规则未定义"],
         ["tool_mol_property", "分子性质预测与适用域刻画", "DS-08 化学", "9", "pending", "性质预测模型未选定，量化数据许可待核"],
         ["tool_evidence_tier", "临床证据分层与冲突统计", "DS-10 医药学", "10", "pending", "临床数据授权未取得，标注规则集未成文"],
+        ["tool_mujoco_rigidbody", "刚体多体动力学仿真与稳定性分析", "DS-07 物理学", "11", "available", "无，工具包已实现并通过隔离环境样例"],
+        ["tool_taichi_numerics", "可微分数值场求解与粒子输运", "DS-07 物理学", "12", "available", "无，工具包已实现并通过隔离环境样例"],
+        ["tool_pymunk_rigidbody2d", "二维刚体碰撞与接触动力学仿真", "DS-07 物理学", "13", "available", "无，工具包已实现并通过隔离环境样例"],
     ],
     [4, 5.5, 4.5, 1.6, 2, 6])
-b.note("接入顺序与 09 第一章总表一致。只有 tool_comm_sim 为 available，其余九项均为 pending 并写明缺口。"
-       "这样平台从第一天起呈现完整的学科能力地图，而工程投入集中在一条链路上。")
+b.note("接入顺序与 09 第一章总表一致。其中 tool_comm_sim 与三个开源数值引擎工具为 available，"
+       "其余九项均为 pending 并写明缺口。这样平台从第一天起呈现完整的学科能力地图，"
+       "而工程投入集中在一条链路上。")
 
 b.h1("四 逐工具规格")
 b.h2("第一层 平台基础设施工具")
@@ -475,7 +542,7 @@ b.table(
         ["lab_pdn", "DS-01", "tool_spice_pd、tool_plot", "去耦容值区间无法产出"],
         ["lab_dsp_frontend", "DS-02", "tool_fixed_point_frontend、tool_plot", "级间参数分配无法产出"],
         ["lab_info_science", "DS-04", "tool_retrieval_eval", "检索质量无法评估"],
-        ["lab_numerics", "DS-07", "tool_fem_solver、tool_plot", "收敛性研究无法产出"],
+        ["lab_numerics", "DS-07", "tool_fem_solver、tool_plot、tool_mujoco_rigidbody、tool_taichi_numerics、tool_pymunk_rigidbody2d", "收敛性研究无法产出"],
         ["lab_chem_domain", "DS-08", "tool_mol_property", "适用域无法刻画"],
         ["lab_medchem", "DS-09", "tool_scaffold_split、tool_mol_property", "骨架跃迁候选无法筛选"],
         ["lab_medicine", "DS-10", "tool_evidence_tier", "证据冲突无法统计"],
@@ -502,6 +569,8 @@ b.table(
     ],
     [3, 7, 4, 4])
 b.li([
+    "依赖集合本身不进锁文件。锁文件只含复现绑定六要素的取值，不含 pip 包名 —— 扩展锁文件格式会让全部存量工具的 toolchain_lock_sha256 发生漂移。"
+    "引擎与库的版本由运行镜像的 digest 与 requirements.txt 共同锁定，二者缺一即视为环境未锁定。",
     "非计算类工具（文件存取、文档生成、检索抓取、模型调用）在其规格中标注复现绑定为不适用，但模型调用仍须绑定配置版本与输入摘要。",
     "复验方必须按 digest 重新拉取镜像，不得复用执行方缓存。",
     "复验环境与执行环境不得共享同一宿主机或同一可写卷，共享时该次复验不构成独立复验，须在记录中注明。",
@@ -559,7 +628,7 @@ b.h1("十 本文件的验收")
 b.table(
     ["编号", "检查项", "通过条件"],
     [
-        ["T01", "登记完整", "全部 17 项工具均有完整 ToolSpec，输入输出字段、产物类型、资源上限、网络策略、校验规则无空缺"],
+        ["T01", "登记完整", "全部 20 项工具均有完整 ToolSpec，输入输出字段、产物类型、资源上限、网络策略、校验规则无空缺"],
         ["T02", "未登记不得调用", "调用未登记工具返回 TOOL_NOT_REGISTERED"],
         ["T03", "缺口非空", "全部 9 项 pending 工具的 gap_reason 非空且指向具体缺失物"],
         ["T04", "待接入不可调度", "pending 工具被项目调度选用时返回 TOOL_NOT_REGISTERED"],
@@ -571,7 +640,7 @@ b.table(
         ["T10", "资源上限强制", "超出登记的 CPU、内存或时限即失败，不静默降级"],
         ["T11", "网络策略强制", "工具出站请求仅限 network_policy 允许的目标，私网与回环地址被拒"],
         ["T12", "验证用例在册", "每个 available 工具均有对应验证用例并通过；每个工具均有失败样例覆盖超时、非零退出、输出缺失与越权"],
-        ["T13", "首单唯一激活", "首单交付物仅覆盖 tool_comm_sim，其余 16 项工具不出现在首单交付包中"],
+        ["T13", "首单唯一激活", "首单交付物仅覆盖 tool_comm_sim，其余 19 项工具不出现在首单交付包中"],
     ],
     [2, 4, 12])
 
